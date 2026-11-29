@@ -538,7 +538,6 @@ Return valid JSON only in this exact structure:
     metadata = {"title": title, "description": description, "tags": cleaned_tags}
 
     # Fail closed before any metadata reaches Spreaker or the episode record.
-    publication_terms = load_publication_terms(story=story)
     for field_name, field_value in (
         ("title", title),
         ("description", description),
