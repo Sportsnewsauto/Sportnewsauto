@@ -249,6 +249,12 @@ export default function IntegrationManager() {
       return <div className="integration-card" key={provider}>
         <div className="integration-heading"><div><h2>{info.title}</h2><p>{info.description}</p></div><span className={saved?.status === "connected" ? "status" : saved?.status === "invalid" ? "auth-error" : saved ? "pill" : "status-muted"}>{saved?.status === "connected" ? "Verified" : saved?.status === "invalid" ? "Needs attention" : saved ? "Saved · unverified" : "Not connected"}</span></div>
         {saved && <p className="integration-saved">Saved credential ending in <strong>•••• {saved.masked_suffix}</strong></p>}
+        {provider === "cloudflare_ai" && <label>Cloudflare Account ID
+          <input type="text" autoComplete="off" value={cloudflareAccountId} onChange={e => setCloudflareAccountId(e.target.value)} placeholder="32-character Cloudflare Account ID" />
+        </label>}
+        <label>{saved ? "Replace credential" : "Credential"}
+          <input type="password" autoComplete="off" value={secrets[provider]} onChange={e => setSecrets(current => ({ ...current, [provider]: e.target.value }))} placeholder={info.placeholder} />
+        </label>
         {provider === "gemini" && <>
           <label>{saved?.has_backup_key ? "Replace second Gemini API key" : "Add a second Gemini API key"}
             <input
@@ -271,12 +277,6 @@ export default function IntegrationManager() {
           </div>
           {!saved && <p className="microcopy">Save and verify the primary Gemini key first.</p>}
         </>}
-        {provider === "cloudflare_ai" && <label>Cloudflare Account ID
-          <input type="text" autoComplete="off" value={cloudflareAccountId} onChange={e => setCloudflareAccountId(e.target.value)} placeholder="32-character Cloudflare Account ID" />
-        </label>}
-        <label>{saved ? "Replace credential" : "Credential"}
-          <input type="password" autoComplete="off" value={secrets[provider]} onChange={e => setSecrets(current => ({ ...current, [provider]: e.target.value }))} placeholder={info.placeholder} />
-        </label>
         <div className="integration-actions">
           <button className="btn btn-primary" disabled={busy !== null || !secrets[provider].trim() || (provider === "cloudflare_ai" && !/^[a-f0-9]{32}$/i.test(cloudflareAccountId.trim()))} onClick={() => void save(provider)}>{busy === provider ? "Saving…" : saved ? "Replace securely" : "Save securely"}</button>
           {saved && <button className="btn btn-outline" disabled={busy !== null} onClick={() => void verify(provider)}>{busy === provider ? "Checking…" : "Verify connection"}</button>}
