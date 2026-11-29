@@ -13,6 +13,7 @@ from google import genai
 from google.genai import types
 
 from podcast_policy import find_publication_mentions, load_publication_terms
+from script_section_repair import build_section_repair_prompt
 from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
@@ -560,13 +561,14 @@ def generate_section(
     is_conclusion=False,
     publication_terms=None,
 ):
-    prompt = make_prompt(
+    section_prompt = make_prompt(
         story=story,
         section_number=section_number,
         previous_summary=previous_summary,
         current_total=current_total,
         is_conclusion=is_conclusion,
     )
+    current_prompt = section_prompt
 
     label = "conclusion" if is_conclusion else "section"
     attempt = 0
@@ -580,12 +582,12 @@ def generate_section(
         )
 
         try:
-            response = generate_content_with_retry(client, prompt)
+            response = generate_content_with_retry(client, current_prompt)
             narration = clean_response(response.text or "")
         except Exception as exc:
-            # The API helper owns bounded provider retries. Exceptions here are fatal.
+            # The provider helper owns bounded request retries and provider failover.
             print(
-                f"Unable to generate {label} {section_number}: "
+                f"Unable to generate or repair {label} {section_number}: "
                 f"{type(exc).__name__}: {exc}",
                 flush=True,
             )
@@ -600,40 +602,35 @@ def generate_section(
             )
             return narration
 
-        if attempt >= MAX_SECTION_ATTEMPTS:
-            raise RuntimeError(
-                f"Could not produce a valid {label} {section_number} "
-                f"after {MAX_SECTION_ATTEMPTS} attempts: {', '.join(problems)}"
-            )
-
         provider_name = getattr(response, "provider", None)
         if provider_name:
             disable_provider_for_run(provider_name)
             print(
-                f"{provider_name} produced narration that failed validation; "
-                "skipping it for the remaining sections and trying the next provider.",
+                f"{provider_name} returned a draft that failed validation; "
+                "the next provider will repair this draft instead of replacing the section.",
                 flush=True,
             )
 
-        delay = retry_delay(attempt - 1)
-        provider_label = f" from {provider_name}" if provider_name else ""
-        print(
-            f"Rejected {label} {section_number}{provider_label}: "
-            f"{'; '.join(problems)}. Retrying with the next available provider in {delay}s...",
-            flush=True,
+        if attempt >= MAX_SECTION_ATTEMPTS:
+            raise RuntimeError(
+                f"Could not repair {label} {section_number} "
+                f"after {MAX_SECTION_ATTEMPTS} attempts: {', '.join(problems)}"
+            )
+
+        publication_mentions = find_publication_mentions(narration, publication_terms)
+        acronyms = re.findall(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", narration)
+        current_prompt = build_section_repair_prompt(
+            section_instructions=section_prompt,
+            rejected_draft=narration,
+            validation_problems=problems,
+            previous_provider=provider_name,
+            publication_mentions=publication_mentions,
+            acronyms=acronyms,
         )
-        time.sleep(delay)
-        prompt += (
-            "\n\nIMPORTANT CORRECTION: Your previous response failed "
-            "the text-to-speech validation because "
-            + "; ".join(problems)
-            + ". Regenerate the entire section. Spell out every number "
-            "in words, use full organization and competition names, "
-            "remove all acronyms and initialisms, and do not use dotted "
-            "abbreviations. Remove every name or reference to any external "
-            "publication, publisher, media outlet, news agency, broadcaster, "
-            "journalist, reporter, magazine, or editorial website, regardless "
-            "of size or location. Return narration only."
+        print(
+            f"Sending the existing {label} {section_number} to the next available AI "
+            f"for targeted repair. Issues: {'; '.join(problems)}",
+            flush=True,
         )
 
 def save_progress(path, story, sections):
