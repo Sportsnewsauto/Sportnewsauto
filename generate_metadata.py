@@ -36,6 +36,25 @@ AI_DISCLOSURE = "contains AI"
 MAX_ATTEMPTS = 6
 
 
+class MetadataContentRejectedError(RuntimeError):
+    """A structurally valid metadata response that violates Podcasti content policy."""
+
+
+def validate_metadata_candidate(metadata, publication_terms=None):
+    """Reject a provider's metadata response before the fallback chain returns it."""
+    fields = (
+        ("title", str(metadata.get("title", ""))),
+        ("description", str(metadata.get("description", ""))),
+        ("tags", " ".join(str(tag) for tag in metadata.get("tags", []) if isinstance(tag, str))),
+    )
+    for field_name, field_value in fields:
+        if find_publication_mentions(field_value, publication_terms):
+            raise MetadataContentRejectedError(
+                f"Generated metadata {field_name} contains an external publication or source-feed name."
+            )
+    return metadata
+
+
 def is_retryable_error(exc):
     """Identify temporary API, server, timeout, and connection errors."""
     message = f"{type(exc).__name__}: {exc}".upper()
@@ -98,7 +117,7 @@ def is_permanent_error(exc):
     return any(term in message for term in permanent_terms)
 
 
-def generate_metadata(client, prompt):
+def generate_metadata(client, prompt, publication_terms=None):
     """Generate metadata with bounded Groq -> Gemini -> OpenRouter -> Cloudflare -> Z.AI fallback."""
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_key = os.getenv("GEMINI_API_KEY")
@@ -163,6 +182,7 @@ def generate_metadata(client, prompt):
                 missing = [field for field in required_fields if field not in metadata]
                 if missing:
                     raise ValueError("Groq metadata is missing required fields.")
+                validate_metadata_candidate(metadata, publication_terms)
                 print(f"Groq metadata generated successfully with {model}.", flush=True)
                 return metadata
             except Exception as exc:
@@ -230,6 +250,7 @@ def generate_metadata(client, prompt):
                 missing = [field for field in required_fields if field not in metadata]
                 if missing:
                     raise ValueError("Gemini metadata is missing required fields.")
+                validate_metadata_candidate(metadata, publication_terms)
                 print("Gemini metadata response received successfully.", flush=True)
                 return metadata
             except Exception as exc:
@@ -279,13 +300,14 @@ def generate_metadata(client, prompt):
                 "Trying OpenRouter's free Nemotron fallback.",
                 flush=True,
             )
-            return generate_openrouter_content(
+            metadata = generate_openrouter_content(
                 prompt,
                 openrouter_key,
                 temperature=0.4,
                 max_tokens=2500,
                 required_json_fields=required_fields,
             )
+            return validate_metadata_candidate(metadata, publication_terms)
         except Exception as exc:
             disable_provider_for_run("openrouter")
             last_provider_error = exc
@@ -299,7 +321,7 @@ def generate_metadata(client, prompt):
     if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
             print("Trying Cloudflare Workers AI free GLM-4.7-Flash for metadata.", flush=True)
-            return generate_cloudflare_workers_ai_content(
+            metadata = generate_cloudflare_workers_ai_content(
                 prompt,
                 cloudflare_token,
                 cloudflare_account_id,
@@ -307,6 +329,7 @@ def generate_metadata(client, prompt):
                 max_tokens=2500,
                 required_json_fields=required_fields,
             )
+            return validate_metadata_candidate(metadata, publication_terms)
         except Exception as exc:
             disable_provider_for_run("cloudflare_ai")
             last_provider_error = exc
@@ -320,13 +343,14 @@ def generate_metadata(client, prompt):
     if zai_key and provider_enabled_for_run("zai"):
         try:
             print("Trying Z.AI free GLM-4.7-Flash for metadata.", flush=True)
-            return generate_zai_content(
+            metadata = generate_zai_content(
                 prompt,
                 zai_key,
                 temperature=0.4,
                 max_tokens=2500,
                 required_json_fields=required_fields,
             )
+            return validate_metadata_candidate(metadata, publication_terms)
         except Exception as exc:
             disable_provider_for_run("zai")
             last_provider_error = exc
@@ -466,7 +490,8 @@ Return valid JSON only in this exact structure:
         flush=True,
     )
 
-    metadata = generate_metadata(client, prompt)
+    publication_terms = load_publication_terms(story=story)
+    metadata = generate_metadata(client, prompt, publication_terms=publication_terms)
 
     title = str(metadata.get("title", "")).strip()
     description = str(metadata.get("description", "")).strip()
@@ -513,7 +538,6 @@ Return valid JSON only in this exact structure:
     metadata = {"title": title, "description": description, "tags": cleaned_tags}
 
     # Fail closed before any metadata reaches Spreaker or the episode record.
-    publication_terms = load_publication_terms(story=story)
     for field_name, field_value in (
         ("title", title),
         ("description", description),
