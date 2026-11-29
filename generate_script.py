@@ -17,6 +17,7 @@ from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
     generate_zai_content,
+    is_provider_quota_error,
 )
 
 
@@ -124,6 +125,20 @@ def generate_content_with_retry(client, prompt):
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
     zai_key = os.getenv("ZAI_API_KEY")
     last_provider_error = None
+    configured_providers = [
+        name for name, available in (
+            ("Groq", bool(groq_key)),
+            ("Gemini", bool(gemini_key and client is not None)),
+            ("OpenRouter", bool(openrouter_key)),
+            ("Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
+            ("Z.AI", bool(zai_key)),
+        ) if available
+    ]
+    print(
+        "Configured AI providers for this script section: "
+        + (" -> ".join(configured_providers) if configured_providers else "none"),
+        flush=True,
+    )
 
     if groq_key:
         groq_model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
@@ -152,6 +167,13 @@ def generate_content_with_retry(client, prompt):
                 return SimpleNamespace(text=content)
             except Exception as exc:
                 last_provider_error = exc
+                if is_provider_quota_error(exc):
+                    print(
+                        f"Groq rate/quota limit detected ({type(exc).__name__}); "
+                        "skipping remaining Groq retries and switching to Gemini.",
+                        flush=True,
+                    )
+                    break
                 if is_permanent_api_error(exc) or not is_retryable_api_error(exc):
                     print(
                         f"Groq unavailable for this request ({type(exc).__name__}); "
@@ -177,6 +199,7 @@ def generate_content_with_retry(client, prompt):
                 time.sleep(delay)
 
     if client is not None and gemini_key:
+        print("Trying Gemini after the Groq attempt.", flush=True)
         for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
             try:
                 response = client.models.generate_content(
@@ -193,6 +216,13 @@ def generate_content_with_retry(client, prompt):
                 return response
             except Exception as exc:
                 last_provider_error = exc
+                if is_provider_quota_error(exc):
+                    print(
+                        f"Gemini rate/quota limit detected ({type(exc).__name__}); "
+                        "switching immediately to OpenRouter.",
+                        flush=True,
+                    )
+                    break
                 if is_permanent_api_error(exc):
                     print(
                         f"Gemini returned a permanent error ({type(exc).__name__}); "
