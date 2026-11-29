@@ -317,5 +317,22 @@ class CredentialIsolationTests(unittest.TestCase):
 
 
 
+    def test_verified_gemini_backup_keys_are_passed_as_private_json_env(self):
+        backup_keys = ["customer-primary-gemini-key", "customer-backup-gemini-key"]
+        env = tenant_worker.build_workspace_process_env(
+            {"PATH": "/usr/bin", "GEMINI_API_KEYS": "platform-credential"},
+            settings={},
+            groq_key="",
+            gemini_key=backup_keys[0],
+            gemini_keys=backup_keys,
+            verified_providers={"gemini", "spreaker"},
+            spreaker_token="customer-spreaker-token",
+            show_id="show-gemini",
+            ad_slots=[],
+        )
+        self.assertEqual(env["GEMINI_API_KEY"], backup_keys[0])
+        self.assertEqual(json.loads(env["GEMINI_API_KEYS"]), backup_keys)
+        self.assertNotEqual(env["GEMINI_API_KEYS"], "platform-credential")
+
 if __name__ == "__main__":
     unittest.main()
