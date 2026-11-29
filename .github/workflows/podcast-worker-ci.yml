@@ -17,6 +17,7 @@ on:
       - "test_podcast_policy.py"
       - "test_worker_published_episode_recovery.py"
       - "test_worker_stale_processing_recovery.py"
+      - "test_worker_generation_checkpoint.py"
       - "test_worker_subscription_limits.py"
       - "record_covered_story.py"
       - "test_record_covered_story.py"
@@ -37,6 +38,7 @@ on:
       - "test_podcast_policy.py"
       - "test_worker_published_episode_recovery.py"
       - "test_worker_stale_processing_recovery.py"
+      - "test_worker_generation_checkpoint.py"
       - "test_worker_subscription_limits.py"
       - "record_covered_story.py"
       - "test_record_covered_story.py"
@@ -60,4 +62,4 @@ jobs:
       - name: Compile worker and upload scripts
         run: python -m py_compile tenant_worker.py upload_spreaker.py generate_script.py script_section_repair.py generate_metadata.py clean_script.py podcast_policy.py ai_provider_fallback.py record_covered_story.py
       - name: Test customer credential isolation and subscription entitlements
-        run: python -m unittest -v test_tenant_credentials.py test_worker_published_episode_recovery.py test_worker_stale_processing_recovery.py test_script_section_repair.py test_worker_subscription_limits.py test_record_covered_story.py test_podcast_policy.py test_ai_provider_fallback.py
+        run: python -m unittest -v test_tenant_credentials.py test_worker_published_episode_recovery.py test_worker_stale_processing_recovery.py test_worker_generation_checkpoint.py test_script_section_repair.py test_worker_subscription_limits.py test_record_covered_story.py test_podcast_policy.py test_ai_provider_fallback.py
