@@ -19,6 +19,7 @@ from ai_provider_fallback import (
     RUN_DISABLED_PROVIDERS,
     disable_provider_for_run,
     provider_enabled_for_run,
+    parse_gemini_api_keys,
 )
 
 
@@ -255,6 +256,32 @@ class ProviderCircuitBreakerTests(unittest.TestCase):
         disable_provider_for_run("unknown")
         self.assertFalse(provider_enabled_for_run("openrouter"))
         self.assertFalse(provider_enabled_for_run("unknown"))
+
+
+
+class GeminiKeyParsingTests(unittest.TestCase):
+    def test_reads_legacy_single_key(self):
+        self.assertEqual(parse_gemini_api_keys("primary-key-123"), ["primary-key-123"])
+
+    def test_reads_primary_and_backup_key_bundle(self):
+        self.assertEqual(
+            parse_gemini_api_keys(serialized_keys='{"api_keys":["primary-key-123","backup-key-456"]}'),
+            ["primary-key-123", "backup-key-456"],
+        )
+
+    def test_reads_json_list_and_deduplicates_keys(self):
+        self.assertEqual(
+            parse_gemini_api_keys(
+                serialized_keys='["backup-key-456","primary-key-123","backup-key-456"]'
+            ),
+            ["backup-key-456", "primary-key-123"],
+        )
+
+    def test_ignores_blank_and_non_string_key_values(self):
+        self.assertEqual(
+            parse_gemini_api_keys(serialized_keys='{"api_keys":["","primary-key-123",7,null]}'),
+            ["primary-key-123"],
+        )
 
 
 if __name__ == "__main__":
