@@ -4,12 +4,15 @@ import re
 import sys
 from pathlib import Path
 
+from podcast_policy import find_publication_mentions, load_publication_terms
+
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "output" / "episode"
 SCRIPT_FILE = OUTPUT_DIR / "script.md"
 NARRATION_FILE = OUTPUT_DIR / "narration.txt"
 CONFIG_FILE = ROOT / "config.json"
+STORY_FILE = ROOT / "output" / "selected_story.json"
 
 MINIMUM_NARRATION_CHARACTERS = 13500
 
@@ -69,8 +72,8 @@ def main():
 
     narration_text = "\n\n".join(sections).strip()
 
-    # Expand common news and sports abbreviations before text-to-speech.
-    # The writing prompt also instructs the model to use full names from the start.
+    # Expand common organization and technical abbreviations before text-to-speech.
+    # The writing prompt also instructs the model to use spoken forms from the start.
     expansions = {
         "U.S.A.": "United States of America",
         "U.S.": "United States",
@@ -118,6 +121,18 @@ def main():
         print(
             f"Expanded {total_expansions} known abbreviation(s) for narration.",
             flush=True,
+        )
+
+    story = {}
+    if STORY_FILE.exists():
+        with STORY_FILE.open("r", encoding="utf-8") as file:
+            story = json.load(file)
+
+    publication_terms = load_publication_terms(story=story, config=config)
+    if find_publication_mentions(narration_text, publication_terms):
+        raise RuntimeError(
+            "Final narration contains an external publication or source-feed name. "
+            "The episode has been stopped before audio generation or upload."
         )
 
     actual_length = len(narration_text)

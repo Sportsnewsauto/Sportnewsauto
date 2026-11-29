@@ -8,6 +8,8 @@ from pathlib import Path
 
 import requests
 
+from podcast_policy import find_publication_mentions, load_publication_terms
+
 from google import genai
 from google.genai import types
 
@@ -23,8 +25,6 @@ MODEL = os.getenv(
 )
 
 AI_DISCLOSURE = "contains AI"
-FORBIDDEN_PUBLICATION_NAMES = ("CNN", "BBC", "Reuters", "Fox News")
-
 MAX_ATTEMPTS = 6
 
 
@@ -240,47 +240,65 @@ def main():
         episode_context = narration
 
     prompt = f"""
-You create accurate, engaging YouTube metadata for news podcasts.
+You create accurate, engaging podcast episode metadata for ALL podcast
+categories, not only news. Adapt the language and search terms to the supplied
+podcast category and the actual episode content.
 
 PODCAST IDENTITY
-Podcast name: {os.getenv("PODCAST_NAME", "Sports News Podcast")}
-Podcast description: {os.getenv("PODCAST_DESCRIPTION", "Independent sports news and analysis.")}
-Category: {os.getenv("PODCAST_CATEGORY", "Sports")}
+Podcast name: {os.getenv("PODCAST_NAME", "Podcasti")}
+Podcast description: {os.getenv("PODCAST_DESCRIPTION", "")}
+Category: {os.getenv("PODCAST_CATEGORY", "General")}
 Language: {os.getenv("PODCAST_LANGUAGE", "en")}
-Country focus: {os.getenv("PODCAST_COUNTRY", "KE")}
+Country or regional focus, when relevant: {os.getenv("PODCAST_COUNTRY", "")}
 
-STORY HEADLINE
-{story.get("title", "News podcast episode")}
-
-NEWS PUBLISHER
-{story.get("source", "Not specified")}
+EPISODE TOPIC
+{story.get("title", "Podcast episode")}
 
 EPISODE NARRATION
 {episode_context}
 
-Create these three items.
+ABSOLUTE EXTERNAL PUBLICATION EXCLUSION
+The title, description, and tags must not name or mention ANY external
+publication, publisher, media outlet, newspaper, magazine, news agency,
+broadcaster, media website, newsletter, journalist, reporter, or third-party
+editorial source. This applies to every publication regardless of size,
+fame, location, language, or audience. Do not mention source-feed names or
+identify where information came from. Never use "according to", "reported
+by", "as seen in", "the article says", or other publication attribution.
+This rule applies even when a publication name appears in the episode topic
+or narration. If a named publication is the subject of the episode, do not
+identify it; use generic wording only where that remains clear and accurate.
+Do not invent or substitute another source.
 
-TITLE:
-Write one compelling, accurate, search-friendly YouTube title
-under 100 characters. Do not use misleading clickbait. Do not mention
-CNN, BBC, Reuters, Fox News, or any other major news publication.
+ORIGINALITY AND ACCURACY
+Create original wording. Do not copy or closely paraphrase headlines,
+articles, descriptions, transcripts, or another creator's work. Do not
+imitate a specific creator. Use only details supported by the narration and
+supplied topic. Do not invent facts, quotations, dates, statistics, or
+claims. Do not claim legal copyright clearance or that AI-generated work
+is automatically copyright-free.
 
-DESCRIPTION:
-The description must begin with this exact lowercase text on its own line:
+TITLE
+Write one compelling, accurate, search-friendly title under 100 characters.
+Match the podcast category and episode subject. Avoid misleading clickbait.
+Do not name or refer to any external publication or source.
+
+DESCRIPTION
+Begin with this exact lowercase text on its own line:
 {AI_DISCLOSURE}
 
-After one blank line, write a useful description of this specific
-episode. Explain the main story, important background, major issues,
-and why the topic matters. Use readable paragraphs and relevant search
-terms naturally. Do not invent facts, quotations, dates, or statistics.
-Do not claim to have checked sources that were not supplied. Do not
-mention CNN, BBC, Reuters, Fox News, or any other major news publication.
-End with two to four relevant hashtags.
+After one blank line, write a useful description of this specific episode.
+Explain the subject, important context, key ideas or developments, and why
+the topic matters to the intended audience. Use relevant search terms
+naturally. Do not invent facts or mention, cite, credit, or identify any
+external publication, outlet, publisher, journalist, reporter, website,
+newsletter, or media source. End with two to four relevant hashtags.
 
-TAGS:
-Provide 12 to 20 relevant YouTube tags as separate strings.
-Include the story's subject, relevant names, related topics, and
-news podcast search terms. Avoid unrelated or repetitive tags.
+TAGS
+Provide 12 to 20 relevant search tags as separate strings. Include the
+episode subject, relevant names, and related topics. Do not include names
+of external publications, media outlets, publishers, journalists, reporters,
+websites, newsletters, or other sources. Avoid unrelated or repetitive tags.
 
 Return valid JSON only in this exact structure:
 {{
@@ -309,17 +327,15 @@ Return valid JSON only in this exact structure:
     tags = metadata.get("tags", [])
 
     if not title:
-        raise ValueError("No YouTube title was generated.")
+        raise ValueError("No podcast episode title was generated.")
 
     if len(title) > 100:
         title = title[:97].rstrip() + "..."
 
     if not description:
-        raise ValueError("No YouTube description was generated.")
+        raise ValueError("No podcast episode description was generated.")
 
-    # Remove any disclosure-like first line Gemini may have supplied,
-    # including the previous longer disclosure, then enforce the exact
-    # required lowercase disclosure and one blank line.
+    # Enforce the exact disclosure line independently of model formatting.
     description = re.sub(
         r"^\s*contains\s+ai[^\r\n]*(?:\r?\n|$)",
         "",
@@ -327,44 +343,20 @@ Return valid JSON only in this exact structure:
         count=1,
         flags=re.IGNORECASE,
     ).strip()
-
     description = AI_DISCLOSURE + "\n\n" + description
-
-    # Preserve the publication-name restriction for both title and description.
-    publication_pattern = re.compile(
-        r"\b(?:" + "|".join(
-            re.escape(name) for name in FORBIDDEN_PUBLICATION_NAMES
-        ) + r")\b",
-        flags=re.IGNORECASE,
-    )
-    for field_name, field_value in (
-        ("title", title),
-        ("description", description),
-    ):
-        match = publication_pattern.search(field_value)
-        if match:
-            raise ValueError(
-                f"Generated {field_name} mentions a prohibited news "
-                f"publication: {match.group(0)}"
-            )
 
     if not isinstance(tags, list):
         raise ValueError("Generated tags are not in list format.")
 
     cleaned_tags = []
     seen = set()
-
     for tag in tags:
         if not isinstance(tag, str):
             continue
-
         tag = re.sub(r"\s+", " ", tag).strip()
-
         if not tag:
             continue
-
         key = tag.casefold()
-
         if key not in seen:
             seen.add(key)
             cleaned_tags.append(tag)
@@ -372,11 +364,20 @@ Return valid JSON only in this exact structure:
     if not cleaned_tags:
         raise ValueError("No usable tags were generated.")
 
-    metadata = {
-        "title": title,
-        "description": description,
-        "tags": cleaned_tags,
-    }
+    metadata = {"title": title, "description": description, "tags": cleaned_tags}
+
+    # Fail closed before any metadata reaches Spreaker or the episode record.
+    publication_terms = load_publication_terms(story=story)
+    for field_name, field_value in (
+        ("title", title),
+        ("description", description),
+        ("tags", " ".join(cleaned_tags)),
+    ):
+        if find_publication_mentions(field_value, publication_terms):
+            raise ValueError(
+                f"Generated {field_name} contains an external publication or "
+                "source-feed name. Episode publishing has been stopped."
+            )
 
     json_path = OUTPUT_DIR / "youtube_metadata.json"
     text_path = OUTPUT_DIR / "youtube_metadata.txt"
