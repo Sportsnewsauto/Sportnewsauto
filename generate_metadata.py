@@ -61,6 +61,35 @@ def is_retryable_error(exc):
     return any(term in message for term in retryable_terms)
 
 
+def is_permanent_error(exc):
+    """Return True for authentication, permission, and configuration failures."""
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
+    code = getattr(exc, "code", None)
+    try:
+        status = int(status) if status is not None else int(code) if code is not None else None
+    except (TypeError, ValueError):
+        status = None
+
+    message = f"{type(exc).__name__}: {exc} {code or ''}".upper()
+    if status in (400, 401, 403, 404, 405, 410, 422):
+        return True
+
+    permanent_terms = (
+        "PERMISSION_DENIED",
+        "PERMISSION DENIED",
+        "UNAUTHENTICATED",
+        "INVALID API KEY",
+        "API KEY NOT VALID",
+        "FORBIDDEN",
+        "UNAUTHORIZED",
+        "MODEL NOT FOUND",
+        "INVALID MODEL",
+        "UNSUPPORTED MODEL",
+    )
+    return any(term in message for term in permanent_terms)
+
+
 def generate_metadata(client, prompt):
     """Generate metadata with Groq first and Gemini as a fallback."""
     groq_key = os.getenv("GROQ_API_KEY")
@@ -99,9 +128,12 @@ def generate_metadata(client, prompt):
                 print(f"Groq metadata generated successfully with {model}.", flush=True)
                 return metadata
             except Exception as exc:
-                retryable = is_retryable_error(exc)
-                if isinstance(exc, (json.JSONDecodeError, ValueError)):
-                    retryable = True
+                if is_permanent_error(exc):
+                    retryable = False
+                else:
+                    retryable = is_retryable_error(exc)
+                    if isinstance(exc, (json.JSONDecodeError, ValueError)):
+                        retryable = True
                 if attempt >= MAX_ATTEMPTS or not retryable:
                     print(
                         f"Groq metadata failed: {type(exc).__name__}: {exc}",
@@ -150,9 +182,12 @@ def generate_metadata(client, prompt):
             print("Gemini metadata response received successfully.", flush=True)
             return metadata
         except Exception as exc:
-            retryable = is_retryable_error(exc)
-            if isinstance(exc, (json.JSONDecodeError, ValueError)):
-                retryable = True
+            if is_permanent_error(exc):
+                retryable = False
+            else:
+                retryable = is_retryable_error(exc)
+                if isinstance(exc, (json.JSONDecodeError, ValueError)):
+                    retryable = True
             if attempt >= MAX_ATTEMPTS or not retryable:
                 raise
             delay = min(60, attempt * 10)
