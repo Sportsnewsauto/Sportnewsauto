@@ -386,3 +386,118 @@ def generate_zai_content(
         max_tokens=max_tokens,
         required_json_fields=required_json_fields,
     )
+
+
+def parse_gemini_api_keys(primary_key: str | None = None, serialized_keys: str | None = None) -> list[str]:
+    """Read legacy single-key credentials or an encrypted JSON bundle of Gemini keys."""
+    keys: list[str] = []
+    for raw in (serialized_keys, primary_key):
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        candidate = raw.strip()
+        try:
+            parsed = json.loads(candidate)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            parsed = None
+
+        values = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("api_keys"), list):
+            values = parsed["api_keys"]
+        elif isinstance(parsed, list):
+            values = parsed
+        if values is None:
+            values = [candidate]
+
+        for value in values:
+            if isinstance(value, str):
+                value = value.strip()
+                if value and value not in keys:
+                    keys.append(value)
+    return keys
+
+
+def _gemini_key_error_is_permanent(exc: BaseException) -> bool:
+    status = _status_code(exc)
+    if status in (400, 401, 403, 404, 405, 410, 422):
+        return True
+    message = f"{type(exc).__name__}: {exc}".upper()
+    return any(marker in message for marker in (
+        "API KEY NOT VALID", "INVALID API KEY", "API_KEY_INVALID",
+        "UNAUTHENTICATED", "PERMISSION_DENIED", "PERMISSION DENIED",
+        "FORBIDDEN", "UNAUTHORIZED", "MODEL NOT FOUND", "INVALID MODEL",
+        "UNSUPPORTED MODEL", "NOT_FOUND",
+    ))
+
+
+def generate_gemini_content(
+    prompt: str,
+    api_keys: list[str],
+    *,
+    model: str,
+    temperature: float = 0.55,
+    max_output_tokens: int = 3500,
+    response_mime_type: str | None = None,
+    max_attempts_per_key: int = 2,
+):
+    """Try Gemini keys in order, rotating on quota, authentication, and key-specific failures."""
+    from google import genai
+    from google.genai import types
+
+    keys = list(dict.fromkeys(key.strip() for key in api_keys if isinstance(key, str) and key.strip()))
+    if not keys:
+        raise RuntimeError("No Gemini API keys are configured.")
+
+    last_error: BaseException | None = None
+    for key_number, api_key in enumerate(keys, start=1):
+        client = genai.Client(api_key=api_key)
+        for attempt in range(1, max_attempts_per_key + 1):
+            try:
+                config_args = {
+                    "temperature": temperature,
+                    "max_output_tokens": max_output_tokens,
+                }
+                if response_mime_type:
+                    config_args["response_mime_type"] = response_mime_type
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(**config_args),
+                )
+                content = getattr(response, "text", None)
+                if not isinstance(content, str) or not content.strip():
+                    raise RuntimeError("Gemini returned an empty response.")
+                return SimpleNamespace(text=content.strip(), key_number=key_number)
+            except Exception as exc:
+                last_error = exc
+                if is_provider_quota_error(exc) or _gemini_key_error_is_permanent(exc):
+                    print(
+                        f"Gemini key {key_number} is unavailable for this request "
+                        f"({type(exc).__name__}); rotating to the next saved Gemini key.",
+                        flush=True,
+                    )
+                    break
+                if not _is_retryable(exc):
+                    print(
+                        f"Gemini key {key_number} could not complete this request "
+                        f"({type(exc).__name__}); trying the next saved Gemini key.",
+                        flush=True,
+                    )
+                    break
+                if attempt >= max_attempts_per_key:
+                    print(
+                        f"Gemini key {key_number} remained temporarily unavailable; "
+                        "trying the next saved Gemini key.",
+                        flush=True,
+                    )
+                    break
+                delay = min(30, 5 * (2 ** (attempt - 1)))
+                print(
+                    f"Gemini temporary failure for key {key_number} "
+                    f"(attempt {attempt}/{max_attempts_per_key}); retrying in {delay}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("All configured Gemini API keys failed.")
