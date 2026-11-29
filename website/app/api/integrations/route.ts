@@ -433,7 +433,7 @@ export async function POST(request: NextRequest) {
       zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", headers: { Authorization: "Bearer " + secret } },
     };
 
-    let providerResponse: Response;
+    let providerResponse: Response | null = null;
     let validGeminiKeys = 0;
     try {
       if (input.provider === "gemini") {
@@ -479,6 +479,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Could not reach the provider right now. Try verification again." }, { status: 502 });
     }
 
+    if (!providerResponse) {
+      return NextResponse.json({ error: "The provider did not return a verification response." }, { status: 502 });
+    }
     const nextStatus = (input.provider === "gemini" ? validGeminiKeys > 0 : providerResponse.ok) ? "connected" : "invalid";
     const { error: statusError } = await supabase.from("integration_connections").update({
       status: nextStatus,
