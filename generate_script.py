@@ -174,7 +174,7 @@ def generate_content_with_retry(client, prompt):
                 if not content or not content.strip():
                     raise RuntimeError("Groq returned an empty response.")
                 print(f"Groq generation succeeded using {groq_model}.", flush=True)
-                return SimpleNamespace(text=content)
+                return SimpleNamespace(text=content, provider="groq")
             except Exception as exc:
                 last_provider_error = exc
                 if is_provider_quota_error(exc):
@@ -226,7 +226,7 @@ def generate_content_with_retry(client, prompt):
                 if not getattr(response, "text", None) or not response.text.strip():
                     raise RuntimeError("Gemini returned an empty response.")
                 print("Gemini generation succeeded.", flush=True)
-                return response
+                return SimpleNamespace(text=response.text, provider="gemini")
             except Exception as exc:
                 last_provider_error = exc
                 if is_provider_quota_error(exc):
@@ -277,12 +277,13 @@ def generate_content_with_retry(client, prompt):
                 "Trying OpenRouter's free Nemotron open-weight fallback.",
                 flush=True,
             )
-            return generate_openrouter_content(
+            result = generate_openrouter_content(
                 prompt,
                 openrouter_key,
                 temperature=0.55,
                 max_tokens=3500,
             )
+            return SimpleNamespace(text=result.text, provider="openrouter")
         except Exception as exc:
             disable_provider_for_run("openrouter")
             last_provider_error = exc
@@ -295,13 +296,14 @@ def generate_content_with_retry(client, prompt):
     if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
             print("Trying Cloudflare Workers AI free GLM-4.7-Flash fallback.", flush=True)
-            return generate_cloudflare_workers_ai_content(
+            result = generate_cloudflare_workers_ai_content(
                 prompt,
                 cloudflare_token,
                 cloudflare_account_id,
                 temperature=0.55,
                 max_tokens=3500,
             )
+            return SimpleNamespace(text=result.text, provider="cloudflare_ai")
         except Exception as exc:
             disable_provider_for_run("cloudflare_ai")
             last_provider_error = exc
@@ -314,12 +316,13 @@ def generate_content_with_retry(client, prompt):
     if zai_key and provider_enabled_for_run("zai"):
         try:
             print("Trying Z.AI free GLM-4.7-Flash fallback.", flush=True)
-            return generate_zai_content(
+            result = generate_zai_content(
                 prompt,
                 zai_key,
                 temperature=0.55,
                 max_tokens=3500,
             )
+            return SimpleNamespace(text=result.text, provider="zai")
         except Exception as exc:
             disable_provider_for_run("zai")
             last_provider_error = exc
@@ -603,10 +606,20 @@ def generate_section(
                 f"after {MAX_SECTION_ATTEMPTS} attempts: {', '.join(problems)}"
             )
 
+        provider_name = getattr(response, "provider", None)
+        if provider_name:
+            disable_provider_for_run(provider_name)
+            print(
+                f"{provider_name} produced narration that failed validation; "
+                "skipping it for the remaining sections and trying the next provider.",
+                flush=True,
+            )
+
         delay = retry_delay(attempt - 1)
+        provider_label = f" from {provider_name}" if provider_name else ""
         print(
-            f"Rejected {label} {section_number}: "
-            f"{'; '.join(problems)}. Retrying in {delay}s...",
+            f"Rejected {label} {section_number}{provider_label}: "
+            f"{'; '.join(problems)}. Retrying with the next available provider in {delay}s...",
             flush=True,
         )
         time.sleep(delay)
