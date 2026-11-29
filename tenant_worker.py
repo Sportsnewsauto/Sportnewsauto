@@ -48,6 +48,7 @@ ADMIN_ONLY_KOKORO_VOICES = frozenset({"af_heart", "am_michael"})
 PUBLISHING_INTERVAL_OPTIONS = frozenset({2, 4, 6, 8})
 SCRIPT_FILES = [
     "fetch_news.py",
+    "podcast_policy.py",
     "generate_script.py",
     "clean_script.py",
     "generate_metadata.py",
@@ -650,7 +651,7 @@ def run_pipeline(
     spreaker_token, _ = usable_spreaker_token(db, owner_id, credentials["spreaker"])
     feeds = workspace_feeds_for_plan(workspace_feeds(db, owner_id), workspace_plan)
     if not feeds:
-        raise RuntimeError("Add and enable at least one sports news feed.")
+        raise RuntimeError("Add and enable at least one source feed for this podcast.")
     ad_slots = workspace_ad_slots(db, owner_id)
 
     history = covered_history(db, owner_id)
