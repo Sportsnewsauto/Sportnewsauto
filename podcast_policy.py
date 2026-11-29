@@ -15,7 +15,7 @@ GENERIC_FEED_LABELS = {
     "soccer", "basketball", "business", "technology", "tech", "science",
     "health", "history", "education", "entertainment", "lifestyle",
     "travel", "culture", "politics", "finance", "podcast", "podcasts",
-    "rss", "feed", "updates", "latest updates",
+    "rss", "feed", "updates", "latest updates", "example",
 }
 
 LEADING_ARTICLES = ("the ", "a ", "an ")
@@ -42,7 +42,7 @@ def _add_name_terms(terms: set[str], value: object) -> None:
     if normalized in GENERIC_FEED_LABELS:
         return
 
-    terms.add(label)
+    terms.add(normalized)
     without_article = normalized
     for article in LEADING_ARTICLES:
         if without_article.startswith(article):
