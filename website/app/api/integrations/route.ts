@@ -302,7 +302,7 @@ export async function POST(request: NextRequest) {
 
   if (input.provider === "gemini" && input.action === "add-backup") {
     const backupSecret = typeof input.backupSecret === "string" ? input.backupSecret.trim() : "";
-    if (backupSecret.length < 10 || backupSecret.length > 8192 || /[\\r\\n]/.test(backupSecret)) {
+    if (backupSecret.length < 10 || backupSecret.length > 8192 || /[\r\n]/.test(backupSecret)) {
       return NextResponse.json({ error: "Enter a valid second Gemini API key." }, { status: 400 });
     }
 
