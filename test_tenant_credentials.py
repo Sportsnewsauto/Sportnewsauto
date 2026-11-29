@@ -40,6 +40,19 @@ def encrypted_row(provider: str, value: str) -> dict[str, str]:
     encrypted = tenant_worker.encrypt_bundle({"credential": value})
     return {"provider": provider, **encrypted}
 
+def encrypted_raw_row(provider: str, value: str) -> dict[str, str]:
+    iv = os.urandom(12)
+    encrypted = tenant_worker.AESGCM(tenant_worker.CREDENTIAL_ENCRYPTION_KEY).encrypt(
+        iv, value.encode("utf-8"), None
+    )
+    return {
+        "provider": provider,
+        "ciphertext": base64.b64encode(encrypted[:-16]).decode("ascii"),
+        "iv": base64.b64encode(iv).decode("ascii"),
+        "auth_tag": base64.b64encode(encrypted[-16:]).decode("ascii"),
+        "key_version": "aes-256-gcm-v1",
+    }
+
 
 class CredentialIsolationTests(unittest.TestCase):
     def test_admin_only_kokoro_voices_are_blocked_for_customer_workspaces(self):
@@ -110,8 +123,8 @@ class CredentialIsolationTests(unittest.TestCase):
             "customer-a": [
                 encrypted_row("groq", "customer-a-groq-key"),
                 encrypted_row("openrouter", "customer-a-openrouter-key"),
-                encrypted_row("cloudflare_ai", json.dumps({"api_token": "customer-a-cf-token", "account_id": "a" * 32})),
-                encrypted_row("zai", "customer-a-zai-key"),
+                encrypted_raw_row("cloudflare_ai", json.dumps({"api_token": "customer-a-cf-token", "account_id": "a" * 32})),
+                encrypted_raw_row("zai", "customer-a-zai-key"),
             ],
             "customer-b": [encrypted_row("groq", "customer-b-groq-key")],
         })
@@ -132,7 +145,7 @@ class CredentialIsolationTests(unittest.TestCase):
             "customer-a-cf-token",
         )
         self.assertEqual(json.loads(a["cloudflare_ai"])["account_id"], "a" * 32)
-        self.assertEqual(json.loads(a["zai"])["credential"], "customer-a-zai-key")
+        self.assertEqual(a["zai"], "customer-a-zai-key")
         self.assertEqual(
             json.loads(b["groq"])["credential"],
             "customer-b-groq-key",
