@@ -4,13 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 type Provider = "spreaker" | "groq" | "gemini" | "openrouter" | "cloudflare_ai" | "zai";
-type Connection = { provider: Provider; status: string; masked_suffix: string; updated_at: string };
+type Connection = { provider: Provider; status: string; masked_suffix: string; updated_at: string; has_backup_key?: boolean };
 type SpreakerShow = { show_id: string; title: string; site_url: string };
 
 const providerInfo: Record<Provider, { title: string; description: string; placeholder: string }> = {
   spreaker: { title: "Spreaker", description: "Connect your Spreaker account using secure OAuth, then choose the show for this workspace.", placeholder: "Optional legacy access-token fallback" },
   groq: { title: "Groq", description: "API key used for episode script and metadata generation.", placeholder: "Paste your Groq API key" },
-  gemini: { title: "Google Gemini", description: "API key used for script and metadata generation or fallback.", placeholder: "Paste your Gemini API key" },
+  gemini: { title: "Google Gemini", description: "Primary and optional backup API keys for script and metadata generation. Podcasti rotates to the backup when the primary key reaches quota or is rejected.", placeholder: "Paste your primary Gemini API key" },
   openrouter: { title: "OpenRouter · Free Nemotron backup", description: "Third fallback for scripts and episode metadata. Uses only free NVIDIA Nemotron open-weight models; the current free plan allows 50 requests per day. Free endpoints may log prompts for safety and product improvement, so do not send confidential or personal information.", placeholder: "Paste your OpenRouter API key (sk-or-…)" },
   cloudflare_ai: { title: "Cloudflare Workers AI · Free GLM backup", description: "Fourth fallback using Cloudflare-hosted GLM-4.7-Flash. Workers Free includes 10,000 Neurons per day. Use an account-scoped API token with Workers AI Read and Edit permissions; usage is shared across this Cloudflare account and stops when the daily allocation is exhausted.", placeholder: "Paste your Cloudflare API token" },
   zai: { title: "Z.AI · Free GLM-4.7-Flash backup", description: "Fifth fallback for scripts and metadata. GLM-4.7-Flash input and output are listed as free. Rate limits are displayed in your Z.AI account and may vary.", placeholder: "Paste your Z.AI API key" },
@@ -23,6 +23,7 @@ export default function IntegrationManager() {
   const [selectedShow, setSelectedShow] = useState("");
   const [showBusy, setShowBusy] = useState(false);
   const [secrets, setSecrets] = useState<Record<Provider, string>>({ spreaker: "", groq: "", gemini: "", openrouter: "", cloudflare_ai: "", zai: "" });
+  const [geminiBackupSecret, setGeminiBackupSecret] = useState("");
   const [cloudflareAccountId, setCloudflareAccountId] = useState("");
   const [spreakerClientId, setSpreakerClientId] = useState("");
   const [spreakerClientSecret, setSpreakerClientSecret] = useState("");
@@ -99,6 +100,28 @@ export default function IntegrationManager() {
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save credential.");
+    } finally { setBusy(null); }
+  }
+
+  async function saveGeminiBackup() {
+    setBusy("gemini"); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/integrations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: "gemini",
+          action: "add-backup",
+          backupSecret: geminiBackupSecret,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save the Gemini backup key.");
+      setGeminiBackupSecret("");
+      setNotice(data.message || "Gemini backup key verified and saved.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the Gemini backup key.");
     } finally { setBusy(null); }
   }
 
@@ -226,6 +249,28 @@ export default function IntegrationManager() {
       return <div className="integration-card" key={provider}>
         <div className="integration-heading"><div><h2>{info.title}</h2><p>{info.description}</p></div><span className={saved?.status === "connected" ? "status" : saved?.status === "invalid" ? "auth-error" : saved ? "pill" : "status-muted"}>{saved?.status === "connected" ? "Verified" : saved?.status === "invalid" ? "Needs attention" : saved ? "Saved · unverified" : "Not connected"}</span></div>
         {saved && <p className="integration-saved">Saved credential ending in <strong>•••• {saved.masked_suffix}</strong></p>}
+        {provider === "gemini" && <>
+          <label>{saved?.has_backup_key ? "Replace second Gemini API key" : "Add a second Gemini API key"}
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={geminiBackupSecret}
+              onChange={e => setGeminiBackupSecret(e.target.value)}
+              placeholder="Paste your second Gemini API key"
+            />
+          </label>
+          <div className="integration-actions">
+            <button
+              className="btn btn-outline"
+              disabled={busy !== null || !saved || !geminiBackupSecret.trim()}
+              onClick={() => void saveGeminiBackup()}
+            >
+              {busy === "gemini" ? "Verifying and saving…" : saved?.has_backup_key ? "Replace backup key" : "Add backup key"}
+            </button>
+            {saved?.has_backup_key && <span className="integration-saved">Second Gemini key is saved securely</span>}
+          </div>
+          {!saved && <p className="microcopy">Save and verify the primary Gemini key first.</p>}
+        </>}
         {provider === "cloudflare_ai" && <label>Cloudflare Account ID
           <input type="text" autoComplete="off" value={cloudflareAccountId} onChange={e => setCloudflareAccountId(e.target.value)} placeholder="32-character Cloudflare Account ID" />
         </label>}
