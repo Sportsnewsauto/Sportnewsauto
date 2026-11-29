@@ -17,15 +17,22 @@ function parseGeminiKeys(value: string): string[] {
   const candidate = value.trim();
   if (!candidate) return [];
   try {
-    const parsed = JSON.parse(candidate);
-    const values = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object" && Array.isArray(parsed.api_keys)
-        ? parsed.api_keys
-        : [candidate];
-    return [...new Set(values.filter((item: unknown): item is string =>
-      typeof item === "string" && item.trim().length > 0
-    ).map((item: string) => item.trim()))];
+    const parsed: unknown = JSON.parse(candidate);
+    let values: unknown[] = [candidate];
+    if (Array.isArray(parsed)) {
+      values = parsed;
+    } else if (parsed && typeof parsed === "object" && "api_keys" in parsed) {
+      const savedKeys = (parsed as { api_keys?: unknown }).api_keys;
+      if (Array.isArray(savedKeys)) values = savedKeys;
+    }
+
+    const keys: string[] = [];
+    for (const item of values) {
+      if (typeof item !== "string") continue;
+      const key = item.trim();
+      if (key && !keys.includes(key)) keys.push(key);
+    }
+    return keys;
   } catch {
     return [candidate];
   }
