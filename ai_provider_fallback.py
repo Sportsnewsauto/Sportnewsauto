@@ -188,3 +188,155 @@ def generate_openrouter_content(
         time.sleep(2)
 
     raise OpenRouterError("OpenRouter generation failed.") from last_error
+
+
+CLOUDFLARE_WORKERS_AI_MODEL = "@cf/zai-org/glm-4.7-flash"
+CLOUDFLARE_WORKERS_AI_CHAT_URL = (
+    "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions"
+)
+ZAI_MODEL = "glm-4.7-flash"
+ZAI_CHAT_COMPLETIONS_URL = "https://api.z.ai/api/paas/v4/chat/completions"
+FREE_PROVIDER_MAX_ATTEMPTS = 2
+
+
+class FreeProviderError(RuntimeError):
+    """A safe, non-secret-bearing error from a free AI provider."""
+
+
+def _generate_openai_compatible_content(
+    provider_name: str,
+    url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    *,
+    temperature: float,
+    max_tokens: int,
+    required_json_fields: tuple[str, ...] | None = None,
+):
+    """Call a fixed free model through an OpenAI-compatible chat endpoint."""
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise FreeProviderError(f"{provider_name} API key is not configured.")
+
+    current_prompt = prompt
+    for attempt in range(1, FREE_PROVIDER_MAX_ATTEMPTS + 1):
+        try:
+            response = requests.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_key.strip()}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": current_prompt}],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                },
+                timeout=180,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            content = _extract_text(payload)
+            if required_json_fields is not None:
+                try:
+                    return _parse_json_object(content, required_json_fields)
+                except OpenRouterError:
+                    if attempt >= FREE_PROVIDER_MAX_ATTEMPTS:
+                        raise FreeProviderError(
+                            f"{provider_name} did not return valid required JSON."
+                        ) from None
+                    current_prompt += (
+                        "\n\nFORMAT CORRECTION: Return one valid JSON object only. "
+                        "Include every required key exactly as requested. Do not "
+                        "include markdown fences or commentary."
+                    )
+                    time.sleep(2)
+                    continue
+            return SimpleNamespace(text=content)
+
+        except requests.exceptions.HTTPError as exc:
+            status = _status_code(exc)
+            # Do not waste free quota by retrying a rate-limit response.
+            if status == 429:
+                raise FreeProviderError(
+                    f"{provider_name} free-tier rate limit reached (HTTP 429)."
+                ) from None
+            if status in (400, 401, 403, 404, 405, 410, 422):
+                raise FreeProviderError(
+                    f"{provider_name} rejected the request or credential (HTTP {status})."
+                ) from None
+            if attempt >= FREE_PROVIDER_MAX_ATTEMPTS or not _is_retryable(exc):
+                raise FreeProviderError(
+                    f"{provider_name} request failed (HTTP {status or 'unknown'})."
+                ) from None
+
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+        ):
+            if attempt >= FREE_PROVIDER_MAX_ATTEMPTS:
+                raise FreeProviderError(
+                    f"{provider_name} could not be reached after a retry."
+                ) from None
+
+        except FreeProviderError:
+            raise
+        except (ValueError, KeyError, TypeError, OpenRouterError):
+            if attempt >= FREE_PROVIDER_MAX_ATTEMPTS:
+                raise FreeProviderError(
+                    f"{provider_name} returned an unreadable or incomplete response."
+                ) from None
+
+        time.sleep(2)
+
+    raise FreeProviderError(f"{provider_name} generation failed.")
+
+
+def generate_cloudflare_workers_ai_content(
+    prompt: str,
+    api_token: str,
+    account_id: str,
+    *,
+    temperature: float = 0.55,
+    max_tokens: int = 3500,
+    required_json_fields: tuple[str, ...] | None = None,
+):
+    """Generate content through Cloudflare Workers AI's free GLM-4.7-Flash model."""
+    if not isinstance(account_id, str) or not account_id.strip():
+        raise FreeProviderError("Cloudflare Workers AI Account ID is not configured.")
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", account_id.strip()):
+        raise FreeProviderError("Cloudflare Workers AI Account ID is invalid.")
+    url = CLOUDFLARE_WORKERS_AI_CHAT_URL.format(account_id=account_id.strip())
+    return _generate_openai_compatible_content(
+        "Cloudflare Workers AI",
+        url,
+        api_token,
+        CLOUDFLARE_WORKERS_AI_MODEL,
+        prompt,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        required_json_fields=required_json_fields,
+    )
+
+
+def generate_zai_content(
+    prompt: str,
+    api_key: str,
+    *,
+    temperature: float = 0.55,
+    max_tokens: int = 3500,
+    required_json_fields: tuple[str, ...] | None = None,
+):
+    """Generate content through Z.AI's free GLM-4.7-Flash model."""
+    return _generate_openai_compatible_content(
+        "Z.AI",
+        ZAI_CHAT_COMPLETIONS_URL,
+        api_key,
+        ZAI_MODEL,
+        prompt,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        required_json_fields=required_json_fields,
+    )

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-type Provider = "spreaker" | "groq" | "gemini" | "openrouter";
+type Provider = "spreaker" | "groq" | "gemini" | "openrouter" | "cloudflare_ai" | "zai";
 type Connection = { provider: Provider; status: string; masked_suffix: string; updated_at: string };
 type SpreakerShow = { show_id: string; title: string; site_url: string };
 
@@ -12,6 +12,8 @@ const providerInfo: Record<Provider, { title: string; description: string; place
   groq: { title: "Groq", description: "API key used for episode script and metadata generation.", placeholder: "Paste your Groq API key" },
   gemini: { title: "Google Gemini", description: "API key used for script and metadata generation or fallback.", placeholder: "Paste your Gemini API key" },
   openrouter: { title: "OpenRouter · Free Nemotron backup", description: "Third fallback for scripts and episode metadata. Uses only free NVIDIA Nemotron open-weight models; the current free plan allows 50 requests per day. Free endpoints may log prompts for safety and product improvement, so do not send confidential or personal information.", placeholder: "Paste your OpenRouter API key (sk-or-…)" },
+  cloudflare_ai: { title: "Cloudflare Workers AI · Free GLM backup", description: "Fourth fallback using Cloudflare-hosted GLM-4.7-Flash. Workers Free includes 10,000 Neurons per day. Use an account-scoped API token with Workers AI Read and Edit permissions; usage is shared across this Cloudflare account and stops when the daily allocation is exhausted.", placeholder: "Paste your Cloudflare API token" },
+  zai: { title: "Z.AI · Free GLM-4.7-Flash backup", description: "Fifth fallback for scripts and metadata. GLM-4.7-Flash input and output are listed as free. Rate limits are displayed in your Z.AI account and may vary.", placeholder: "Paste your Z.AI API key" },
 };
 
 export default function IntegrationManager() {
@@ -20,7 +22,8 @@ export default function IntegrationManager() {
   const [shows, setShows] = useState<SpreakerShow[]>([]);
   const [selectedShow, setSelectedShow] = useState("");
   const [showBusy, setShowBusy] = useState(false);
-  const [secrets, setSecrets] = useState<Record<Provider, string>>({ spreaker: "", groq: "", gemini: "", openrouter: "" });
+  const [secrets, setSecrets] = useState<Record<Provider, string>>({ spreaker: "", groq: "", gemini: "", openrouter: "", cloudflare_ai: "", zai: "" });
+  const [cloudflareAccountId, setCloudflareAccountId] = useState("");
   const [spreakerClientId, setSpreakerClientId] = useState("");
   const [spreakerClientSecret, setSpreakerClientSecret] = useState("");
   const [spreakerAccessToken, setSpreakerAccessToken] = useState("");
@@ -82,11 +85,16 @@ export default function IntegrationManager() {
       const response = await fetch("/api/integrations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, secret: secrets[provider] }),
+        body: JSON.stringify({
+          provider,
+          secret: secrets[provider],
+          ...(provider === "cloudflare_ai" ? { accountId: cloudflareAccountId } : {}),
+        }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save credential.");
       setSecrets(current => ({ ...current, [provider]: "" }));
+      if (provider === "cloudflare_ai") setCloudflareAccountId("");
       setNotice(data.message || "Credential saved.");
       await load();
     } catch (cause) {
@@ -212,17 +220,20 @@ export default function IntegrationManager() {
       </div>
       {connectionFor("spreaker") && <p className="integration-saved">Spreaker setup: <strong>{connectionFor("spreaker")?.status === "connected" ? "Account connected" : "App credentials saved"}</strong>{connectionFor("spreaker")?.status === "connected" && <> · Access token stored securely (•••• {connectionFor("spreaker")?.masked_suffix})</>}</p>}
     </div>
-    {(["groq", "gemini", "openrouter"] as const).map(provider => {
+    {(["groq", "gemini", "openrouter", "cloudflare_ai", "zai"] as const).map(provider => {
       const info = providerInfo[provider];
       const saved = connectionFor(provider);
       return <div className="integration-card" key={provider}>
         <div className="integration-heading"><div><h2>{info.title}</h2><p>{info.description}</p></div><span className={saved?.status === "connected" ? "status" : saved?.status === "invalid" ? "auth-error" : saved ? "pill" : "status-muted"}>{saved?.status === "connected" ? "Verified" : saved?.status === "invalid" ? "Needs attention" : saved ? "Saved · unverified" : "Not connected"}</span></div>
         {saved && <p className="integration-saved">Saved credential ending in <strong>•••• {saved.masked_suffix}</strong></p>}
+        {provider === "cloudflare_ai" && <label>Cloudflare Account ID
+          <input type="text" autoComplete="off" value={cloudflareAccountId} onChange={e => setCloudflareAccountId(e.target.value)} placeholder="32-character Cloudflare Account ID" />
+        </label>}
         <label>{saved ? "Replace credential" : "Credential"}
           <input type="password" autoComplete="off" value={secrets[provider]} onChange={e => setSecrets(current => ({ ...current, [provider]: e.target.value }))} placeholder={info.placeholder} />
         </label>
         <div className="integration-actions">
-          <button className="btn btn-primary" disabled={busy !== null || !secrets[provider].trim()} onClick={() => void save(provider)}>{busy === provider ? "Saving…" : saved ? "Replace securely" : "Save securely"}</button>
+          <button className="btn btn-primary" disabled={busy !== null || !secrets[provider].trim() || (provider === "cloudflare_ai" && !/^[a-f0-9]{32}$/i.test(cloudflareAccountId.trim()))} onClick={() => void save(provider)}>{busy === provider ? "Saving…" : saved ? "Replace securely" : "Save securely"}</button>
           {saved && <button className="btn btn-outline" disabled={busy !== null} onClick={() => void verify(provider)}>{busy === provider ? "Checking…" : "Verify connection"}</button>}
           {saved && <button className="btn btn-outline" disabled={busy !== null} onClick={() => void remove(provider)}>Remove</button>}
         </div>

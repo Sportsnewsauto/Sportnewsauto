@@ -9,7 +9,11 @@ from pathlib import Path
 import requests
 
 from podcast_policy import find_publication_mentions, load_publication_terms
-from ai_provider_fallback import generate_openrouter_content
+from ai_provider_fallback import (
+    generate_cloudflare_workers_ai_content,
+    generate_openrouter_content,
+    generate_zai_content,
+)
 
 from google import genai
 from google.genai import types
@@ -92,10 +96,13 @@ def is_permanent_error(exc):
 
 
 def generate_metadata(client, prompt):
-    """Generate metadata with bounded Groq -> Gemini -> OpenRouter fallback."""
+    """Generate metadata with bounded Groq -> Gemini -> OpenRouter -> Cloudflare -> Z.AI fallback."""
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_key = os.getenv("GEMINI_API_KEY")
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
+    cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
+    cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
+    zai_key = os.getenv("ZAI_API_KEY")
     last_provider_error = None
     required_fields = ("title", "description", "tags")
 
@@ -193,7 +200,7 @@ def generate_metadata(client, prompt):
                 last_provider_error = exc
                 if is_permanent_error(exc):
                     print(
-                        "Gemini returned a permanent error; moving to OpenRouter if configured.",
+                        "Gemini returned a permanent error; moving to the next configured AI provider.",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -204,7 +211,7 @@ def generate_metadata(client, prompt):
                 if not retryable or attempt >= MAX_ATTEMPTS:
                     print(
                         f"Gemini metadata unavailable ({type(exc).__name__}); "
-                        "moving to OpenRouter if configured.",
+                        "moving to the next configured AI provider.",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -219,18 +226,61 @@ def generate_metadata(client, prompt):
                 time.sleep(delay)
 
     if openrouter_key:
-        print(
-            "Groq and Gemini did not generate metadata. "
-            "Using OpenRouter's free Nemotron open-weight fallback.",
-            flush=True,
-        )
-        return generate_openrouter_content(
-            prompt,
-            openrouter_key,
-            temperature=0.4,
-            max_tokens=2500,
-            required_json_fields=required_fields,
-        )
+        try:
+            print(
+                "Groq and Gemini did not generate metadata. "
+                "Trying OpenRouter's free Nemotron fallback.",
+                flush=True,
+            )
+            return generate_openrouter_content(
+                prompt,
+                openrouter_key,
+                temperature=0.4,
+                max_tokens=2500,
+                required_json_fields=required_fields,
+            )
+        except Exception as exc:
+            last_provider_error = exc
+            print(
+                f"OpenRouter metadata unavailable ({type(exc).__name__}); "
+                "moving to Cloudflare Workers AI if configured.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if cloudflare_token and cloudflare_account_id:
+        try:
+            print("Trying Cloudflare Workers AI free GLM-4.7-Flash for metadata.", flush=True)
+            return generate_cloudflare_workers_ai_content(
+                prompt,
+                cloudflare_token,
+                cloudflare_account_id,
+                temperature=0.4,
+                max_tokens=2500,
+                required_json_fields=required_fields,
+            )
+        except Exception as exc:
+            last_provider_error = exc
+            print(
+                f"Cloudflare Workers AI metadata unavailable ({type(exc).__name__}); "
+                "moving to Z.AI if configured.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if zai_key:
+        try:
+            print("Trying Z.AI free GLM-4.7-Flash for metadata.", flush=True)
+            return generate_zai_content(
+                prompt,
+                zai_key,
+                temperature=0.4,
+                max_tokens=2500,
+                required_json_fields=required_fields,
+            )
+        except Exception as exc:
+            last_provider_error = exc
+            print(f"Z.AI metadata unavailable ({type(exc).__name__}).", file=sys.stderr, flush=True)
 
     raise RuntimeError(
         "All configured AI providers failed to generate podcast metadata. "
@@ -242,10 +292,17 @@ def main():
     api_key = os.getenv("GEMINI_API_KEY")
     groq_api_key = os.getenv("GROQ_API_KEY")
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
+    cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
+    cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
+    zai_key = os.getenv("ZAI_API_KEY")
 
-    if not api_key and not groq_api_key and not openrouter_api_key:
+    if not (
+        api_key or groq_api_key or openrouter_api_key
+        or (cloudflare_token and cloudflare_account_id) or zai_key
+    ):
         raise RuntimeError(
-            "Connect at least one AI provider: Groq, Google Gemini, or OpenRouter."
+            "Connect and verify at least one AI provider: Groq, Google Gemini, "
+            "OpenRouter, Cloudflare Workers AI, or Z.AI."
         )
 
     if not STORY_FILE.exists():

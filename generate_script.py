@@ -13,7 +13,11 @@ from google import genai
 from google.genai import types
 
 from podcast_policy import find_publication_mentions, load_publication_terms
-from ai_provider_fallback import generate_openrouter_content
+from ai_provider_fallback import (
+    generate_cloudflare_workers_ai_content,
+    generate_openrouter_content,
+    generate_zai_content,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -112,10 +116,13 @@ def retry_delay(attempt):
 
 
 def generate_content_with_retry(client, prompt):
-    """Use Groq first, Gemini second, and free open-weight OpenRouter models third."""
+    """Use Groq, Gemini, OpenRouter, Cloudflare Workers AI, then Z.AI."""
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_key = os.getenv("GEMINI_API_KEY")
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
+    cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
+    cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
+    zai_key = os.getenv("ZAI_API_KEY")
     last_provider_error = None
 
     if groq_key:
@@ -189,21 +196,21 @@ def generate_content_with_retry(client, prompt):
                 if is_permanent_api_error(exc):
                     print(
                         f"Gemini returned a permanent error ({type(exc).__name__}); "
-                        "moving to OpenRouter if configured.",
+                        "moving to the next configured AI provider.",
                         flush=True,
                     )
                     break
                 if not is_retryable_api_error(exc) and not isinstance(exc, RuntimeError):
                     print(
                         f"Gemini could not complete this request ({type(exc).__name__}); "
-                        "moving to OpenRouter if configured.",
+                        "moving to the next configured AI provider.",
                         flush=True,
                     )
                     break
                 if attempt >= MAX_PROVIDER_ATTEMPTS:
                     print(
                         f"Gemini remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts; "
-                        "moving to OpenRouter if configured.",
+                        "moving to the next configured AI provider.",
                         flush=True,
                     )
                     break
@@ -217,26 +224,70 @@ def generate_content_with_retry(client, prompt):
                 time.sleep(delay)
 
     if openrouter_key:
-        print(
-            "Groq and Gemini did not complete this request. "
-            "Using OpenRouter's free Nemotron open-weight fallback.",
-            flush=True,
-        )
-        return generate_openrouter_content(
-            prompt,
-            openrouter_key,
-            temperature=0.55,
-            max_tokens=3500,
-        )
+        try:
+            print(
+                "Groq and Gemini did not complete this request. "
+                "Trying OpenRouter's free Nemotron open-weight fallback.",
+                flush=True,
+            )
+            return generate_openrouter_content(
+                prompt,
+                openrouter_key,
+                temperature=0.55,
+                max_tokens=3500,
+            )
+        except Exception as exc:
+            last_provider_error = exc
+            print(
+                f"OpenRouter unavailable ({type(exc).__name__}); "
+                "moving to Cloudflare Workers AI if configured.",
+                flush=True,
+            )
 
-    if not groq_key and not gemini_key:
+    if cloudflare_token and cloudflare_account_id:
+        try:
+            print("Trying Cloudflare Workers AI free GLM-4.7-Flash fallback.", flush=True)
+            return generate_cloudflare_workers_ai_content(
+                prompt,
+                cloudflare_token,
+                cloudflare_account_id,
+                temperature=0.55,
+                max_tokens=3500,
+            )
+        except Exception as exc:
+            last_provider_error = exc
+            print(
+                f"Cloudflare Workers AI unavailable ({type(exc).__name__}); "
+                "moving to Z.AI if configured.",
+                flush=True,
+            )
+
+    if zai_key:
+        try:
+            print("Trying Z.AI free GLM-4.7-Flash fallback.", flush=True)
+            return generate_zai_content(
+                prompt,
+                zai_key,
+                temperature=0.55,
+                max_tokens=3500,
+            )
+        except Exception as exc:
+            last_provider_error = exc
+            print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
+
+    if not (
+        groq_key or gemini_key or openrouter_key
+        or (cloudflare_token and cloudflare_account_id) or zai_key
+    ):
         raise RuntimeError(
-            "Connect at least one AI provider: Groq, Google Gemini, or OpenRouter."
+            "Connect and verify at least one AI provider: Groq, Google Gemini, "
+            "OpenRouter, Cloudflare Workers AI, or Z.AI."
         )
     raise RuntimeError(
         "All configured AI providers failed for this script section. "
         "Check provider quotas, API keys, and connection status."
     ) from last_provider_error
+
 
 def validate_narration(narration, publication_terms=None):
     """Reject empty, TTS-unfriendly, or source-publication-containing narration."""
@@ -598,10 +649,17 @@ def main():
     api_key = os.getenv("GEMINI_API_KEY")
     groq_api_key = os.getenv("GROQ_API_KEY")
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
+    cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
+    cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
+    zai_key = os.getenv("ZAI_API_KEY")
 
-    if not api_key and not groq_api_key and not openrouter_api_key:
+    if not (
+        api_key or groq_api_key or openrouter_api_key
+        or (cloudflare_token and cloudflare_account_id) or zai_key
+    ):
         raise RuntimeError(
-            "Connect at least one AI provider: Groq, Google Gemini, or OpenRouter."
+            "Connect and verify at least one AI provider: Groq, Google Gemini, "
+            "OpenRouter, Cloudflare Workers AI, or Z.AI."
         )
 
     if not CONFIG_FILE.exists():
