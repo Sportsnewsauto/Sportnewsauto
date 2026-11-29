@@ -247,7 +247,7 @@ def _generate_openai_compatible_content(
                             f"{provider_name} did not return valid required JSON."
                         ) from None
                     current_prompt += (
-                        "\\n\\nFORMAT CORRECTION: Return one valid JSON object only. "
+                        "\n\nFORMAT CORRECTION: Return one valid JSON object only. "
                         "Include every required key exactly as requested. Do not "
                         "include markdown fences or commentary."
                     )
