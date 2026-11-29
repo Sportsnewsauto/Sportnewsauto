@@ -307,7 +307,6 @@ Return valid JSON only in this exact structure:
   "tags": ["tag one", "tag two", "tag three"]
 }}
 """
-"""
 
     OUTPUT_DIR.mkdir(
         parents=True,
@@ -364,6 +363,8 @@ Return valid JSON only in this exact structure:
 
     if not cleaned_tags:
         raise ValueError("No usable tags were generated.")
+
+    metadata = {"title": title, "description": description, "tags": cleaned_tags}
 
     # Fail closed before any metadata reaches Spreaker or the episode record.
     publication_terms = load_publication_terms(story=story)
