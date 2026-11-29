@@ -199,7 +199,7 @@ export default function SubscriptionManager() {
                   {busy ? "Applying…" : "Apply promo code"}
                 </button>
               </div>
-              <p className="microcopy">Redeem an eligible Podcasti promo code to activate access without payment.</p>
+              <p className="microcopy">Each promo code can be redeemed once per account. Enter a valid code to activate access without payment.</p>
             </div>
             <div className="pricing-grid subscription-pricing">
               <article className="plan">
@@ -243,10 +243,10 @@ export default function SubscriptionManager() {
               <button className="btn btn-outline" onClick={() => void refresh(true)} disabled={refreshing}>{refreshing ? "Refreshing…" : "Refresh payment status"}</button>
             </div>
           </div>
-          <div className="panel">
+          {!status.is_paid && <div className="panel">
             <h2>Free plan limits</h2>
             <p>One successful lifetime episode, up to 5,000 script characters per episode, two RSS feeds, one voice (Bella), and no recurring schedule. Free access does not renew automatically.</p>
-          </div>
+          </div>}
         </>}
         {status.plan !== "admin" && status.plan !== "lifetime" && <p className="microcopy">Payments can be completed by Visa, Mastercard or M-Pesa through Flutterwave V3 hosted checkout, or directly through Safaricom M-Pesa where configured. Monthly and yearly subscriptions are renewed by starting another payment; automatic recurring deductions are not enabled.</p>}
       </>}
