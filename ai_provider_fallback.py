@@ -145,6 +145,7 @@ def generate_openrouter_content(
                         "Include every required key exactly as requested. Do not "
                         "include markdown fences or commentary."
                     )
+                    time.sleep(2)
                     continue
 
             return SimpleNamespace(text=content)
