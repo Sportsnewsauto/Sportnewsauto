@@ -72,8 +72,8 @@ export async function POST(request: NextRequest) {
   if (workspaceError || !workspace) {
     return NextResponse.json({ error: "Your Podcasti workspace could not be loaded." }, { status: 503 });
   }
-  if (workspace.plan === "admin") {
-    return NextResponse.json({ error: "The platform Admin workspace does not use customer billing." }, { status: 400 });
+  if (workspace.plan === "admin" || workspace.plan === "lifetime") {
+    return NextResponse.json({ error: "This full-access workspace does not need customer billing." }, { status: 400 });
   }
 
   const admin = createAdminClient();
