@@ -9,6 +9,7 @@ from pathlib import Path
 import requests
 
 from podcast_policy import find_publication_mentions, load_publication_terms
+from ai_provider_fallback import generate_openrouter_content
 
 from google import genai
 from google.genai import types
