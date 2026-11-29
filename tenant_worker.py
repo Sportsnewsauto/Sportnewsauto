@@ -49,6 +49,7 @@ PUBLISHING_INTERVAL_OPTIONS = frozenset({2, 4, 6, 8})
 SCRIPT_FILES = [
     "fetch_news.py",
     "podcast_policy.py",
+    "ai_provider_fallback.py",
     "generate_script.py",
     "clean_script.py",
     "generate_metadata.py",
