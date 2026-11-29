@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 type BillingStatus = {
-  plan: "free" | "pro" | "admin";
+  plan: "free" | "pro" | "admin" | "lifetime";
   is_paid: boolean;
   subscription_interval: "monthly" | "yearly" | null;
   subscription_expires_at: string | null;
@@ -22,6 +22,7 @@ type BillingStatus = {
 export default function SubscriptionManager() {
   const [status, setStatus] = useState<BillingStatus | null>(null);
   const [phone, setPhone] = useState("");
+  const [promoCode, setPromoCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState("");
@@ -82,6 +83,33 @@ export default function SubscriptionManager() {
     }
   }
 
+  async function applyPromoCode() {
+    const code = promoCode.trim();
+    if (!code) {
+      setError("Enter a promo code.");
+      return;
+    }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/billing/promo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.success !== true) {
+        throw new Error(data.error || "Could not apply this promo code.");
+      }
+      setPromoCode("");
+      setNotice(data.message || "Promo code applied successfully.");
+      await refresh(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not apply this promo code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function startPayment(interval: "monthly" | "yearly") {
     setBusy(true); setError(""); setNotice("");
     try {
@@ -105,11 +133,14 @@ export default function SubscriptionManager() {
     return <section className="dash-main"><p>Loading subscription…</p></section>;
   }
 
+  const hasUnlimitedAccess = status?.plan === "admin" || status?.plan === "lifetime";
   const planTitle = status?.plan === "admin"
     ? "Admin"
-    : status?.is_paid
-      ? status.subscription_interval === "yearly" ? "Yearly" : "Monthly"
-      : "Free";
+    : status?.plan === "lifetime"
+      ? "Lifetime"
+      : status?.is_paid
+        ? status.subscription_interval === "yearly" ? "Yearly" : "Monthly"
+        : "Free";
   const expiry = status?.subscription_expires_at
     ? new Intl.DateTimeFormat("en-KE", { dateStyle: "medium", timeZone: "Africa/Nairobi" }).format(new Date(status.subscription_expires_at))
     : null;
@@ -128,27 +159,48 @@ export default function SubscriptionManager() {
         <div className="panel subscription-panel">
           <div className="panel-heading-row">
             <div><p className="section-kicker">YOUR PLAN</p><h2>{planTitle} plan</h2></div>
-            {status.plan === "admin" ? <span className="status">Platform Admin</span> : status.is_paid ? <span className="status">Active</span> : <span className="pill">Free plan</span>}
+            {status.plan === "admin" ? <span className="status">Platform Admin</span> : status.plan === "lifetime" ? <span className="status">Lifetime access</span> : status.is_paid ? <span className="status">Active</span> : <span className="pill">Free plan</span>}
           </div>
-          {status.is_paid && status.plan !== "admin" ? (
+          {status.plan === "lifetime" ? (
+            <p>Your workspace has permanent, unrestricted Podcasti product access. It does not grant platform-owner or account-management permissions.</p>
+          ) : status.is_paid && status.plan !== "admin" ? (
             <p>Renews by customer payment. Your current subscription expires on <strong>{expiry}</strong>{status.days_remaining !== null ? ` ( ${status.days_remaining} days remaining )` : ""}.</p>
           ) : status.plan === "admin" ? (
             <p>The platform Admin workspace is not billed through customer subscriptions.</p>
           ) : (
-            <p>Free access includes one episode for the lifetime of the account. Upgrade to generate more episodes and enable automatic schedules.</p>
+            <p>Free access includes one successful episode for the lifetime of the account. Upgrade to generate more episodes and enable automatic schedules.</p>
           )}
           <div className="billing-usage-grid">
-            <div><span>Free lifetime episode</span><strong>{status.plan === "admin" ? "Admin" : status.usage.free_episodes_limit === null ? "Paid access" : `${status.usage.free_episodes_used} / 1 used`}</strong></div>
+            <div><span>Free lifetime episode</span><strong>{hasUnlimitedAccess ? "Full access" : status.usage.free_episodes_limit === null ? "Paid access" : `${status.usage.free_episodes_used} / 1 used`}</strong></div>
             <div><span>RSS feeds</span><strong>{status.usage.feeds}{status.usage.feeds_limit === null ? " / Unlimited" : ` / ${status.usage.feeds_limit}`}</strong></div>
-            <div><span>Episodes today</span><strong>{status.usage.episodes_today}{status.plan === "admin" ? " / Unlimited" : status.is_paid ? ` / ${status.usage.episodes_daily_limit}` : ""}</strong></div>
-            <div><span>Episodes in 30 days</span><strong>{status.usage.episodes_last_30_days}{status.plan === "admin" ? " / Unlimited" : status.is_paid ? ` / ${status.usage.episodes_30_day_limit}` : ""}</strong></div>
+            <div><span>Episodes today</span><strong>{status.usage.episodes_today}{hasUnlimitedAccess ? " / Unlimited" : status.is_paid ? ` / ${status.usage.episodes_daily_limit}` : ""}</strong></div>
+            <div><span>Episodes in 30 days</span><strong>{status.usage.episodes_last_30_days}{hasUnlimitedAccess ? " / Unlimited" : status.is_paid ? ` / ${status.usage.episodes_30_day_limit}` : ""}</strong></div>
           </div>
         </div>
 
-        {status.plan !== "admin" && <>
+        {status.plan !== "admin" && status.plan !== "lifetime" && <>
           <div className="panel">
             <p className="section-kicker">50% LAUNCH OFFER</p>
             <h2>Choose your Podcasti subscription</h2>
+            <div className="section-form" style={{ marginTop: 20 }}>
+              <label>Promo code
+                <input
+                  type="text"
+                  autoComplete="off"
+                  maxLength={32}
+                  value={promoCode}
+                  onChange={event => setPromoCode(event.target.value)}
+                  placeholder="Enter promo code"
+                  aria-label="Promo code"
+                />
+              </label>
+              <div className="integration-actions">
+                <button className="btn btn-outline" type="button" disabled={busy || !promoCode.trim()} onClick={() => void applyPromoCode()}>
+                  {busy ? "Applying…" : "Apply promo code"}
+                </button>
+              </div>
+              <p className="microcopy">Redeem an eligible Podcasti promo code to activate access without payment.</p>
+            </div>
             <div className="pricing-grid subscription-pricing">
               <article className="plan">
                 <h3>Monthly</h3>
@@ -193,10 +245,10 @@ export default function SubscriptionManager() {
           </div>
           <div className="panel">
             <h2>Free plan limits</h2>
-            <p>Three lifetime manual runs, up to 5,000 script characters per episode, two RSS feeds, one voice (Bella), no recurring schedule, and no more than three manual run attempts in total. Free access does not renew automatically.</p>
+            <p>One successful lifetime episode, up to 5,000 script characters per episode, two RSS feeds, one voice (Bella), and no recurring schedule. Free access does not renew automatically.</p>
           </div>
         </>}
-        <p className="microcopy">Payments can be completed by Visa, Mastercard or M-Pesa through Flutterwave V3 hosted checkout, or directly through Safaricom M-Pesa where configured. Monthly and yearly subscriptions are renewed by starting another payment; automatic recurring deductions are not enabled.</p>
+        {status.plan !== "admin" && status.plan !== "lifetime" && <p className="microcopy">Payments can be completed by Visa, Mastercard or M-Pesa through Flutterwave V3 hosted checkout, or directly through Safaricom M-Pesa where configured. Monthly and yearly subscriptions are renewed by starting another payment; automatic recurring deductions are not enabled.</p>}
       </>}
     </section>
   );
