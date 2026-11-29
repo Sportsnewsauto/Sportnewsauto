@@ -6,7 +6,7 @@ import { getUsableSpreakerAccessToken } from "@/lib/server/spreaker-token";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const providers = ["spreaker", "groq", "gemini", "openrouter"] as const;
+const providers = ["spreaker", "groq", "gemini", "openrouter", "cloudflare_ai", "zai"] as const;
 type Provider = typeof providers[number];
 
 function isProvider(value: unknown): value is Provider {
@@ -14,7 +14,12 @@ function isProvider(value: unknown): value is Provider {
 }
 
 function providerInfoLabel(provider: Provider): string {
-  return provider === "spreaker" ? "Spreaker" : provider === "groq" ? "Groq" : provider === "gemini" ? "Google Gemini" : "OpenRouter";
+  if (provider === "spreaker") return "Spreaker";
+  if (provider === "groq") return "Groq";
+  if (provider === "gemini") return "Google Gemini";
+  if (provider === "openrouter") return "OpenRouter";
+  if (provider === "cloudflare_ai") return "Cloudflare Workers AI";
+  return "Z.AI";
 }
 
 export async function GET(request: NextRequest) {
@@ -104,7 +109,7 @@ export async function POST(request: NextRequest) {
 
   let body: unknown;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid request body." }, { status: 400 }); }
-  const input = body as { provider?: unknown; secret?: unknown; action?: unknown; clientId?: unknown; clientSecret?: unknown; accessToken?: unknown; showId?: unknown };
+  const input = body as { provider?: unknown; secret?: unknown; action?: unknown; clientId?: unknown; clientSecret?: unknown; accessToken?: unknown; showId?: unknown; accountId?: unknown };
   if (!isProvider(input?.provider)) {
     return NextResponse.json({ error: "Choose a valid provider." }, { status: 400 });
   }
@@ -259,17 +264,40 @@ export async function POST(request: NextRequest) {
     if (!row) return NextResponse.json({ error: "Save a credential for this provider first." }, { status: 404 });
 
     let secret: string;
-    try { secret = input.provider === "spreaker" ? await getUsableSpreakerAccessToken(supabase) : decryptCredential(row); }
-    catch (cause) {
+    let cloudflareAccountId = "";
+    try {
+      const decrypted = input.provider === "spreaker"
+        ? await getUsableSpreakerAccessToken(supabase)
+        : decryptCredential(row);
+      if (input.provider === "cloudflare_ai") {
+        const bundle = JSON.parse(decrypted);
+        if (
+          !bundle || typeof bundle.api_token !== "string" ||
+          typeof bundle.account_id !== "string" ||
+          !/^[a-f0-9]{32}$/i.test(bundle.account_id)
+        ) {
+          return NextResponse.json({ error: "Saved Cloudflare Workers AI credentials are incomplete. Save them again." }, { status: 422 });
+        }
+        secret = bundle.api_token;
+        cloudflareAccountId = bundle.account_id;
+      } else {
+        secret = decrypted;
+      }
+    } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Could not decrypt this credential.";
       return NextResponse.json({ error: message }, { status: 503 });
     }
 
     const endpoints: Record<Provider, { url: string; headers: Record<string, string> }> = {
-      spreaker: { url: "https://api.spreaker.com/v2/me", headers: { Authorization: `Bearer ${secret}` } },
-      groq: { url: "https://api.groq.com/openai/v1/models", headers: { Authorization: `Bearer ${secret}` } },
+      spreaker: { url: "https://api.spreaker.com/v2/me", headers: { Authorization: "Bearer " + secret } },
+      groq: { url: "https://api.groq.com/openai/v1/models", headers: { Authorization: "Bearer " + secret } },
       gemini: { url: "https://generativelanguage.googleapis.com/v1beta/models", headers: { "x-goog-api-key": secret } },
-      openrouter: { url: "https://openrouter.ai/api/v1/key", headers: { Authorization: `Bearer ${secret}` } },
+      openrouter: { url: "https://openrouter.ai/api/v1/key", headers: { Authorization: "Bearer " + secret } },
+      cloudflare_ai: {
+        url: "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(cloudflareAccountId) + "/ai/models/search?search=%40cf%2Fzai-org%2Fglm-4.7-flash",
+        headers: { Authorization: "Bearer " + secret },
+      },
+      zai: { url: "https://api.z.ai/api/paas/v4/models", headers: { Authorization: "Bearer " + secret } },
     };
 
     let providerResponse: Response;
@@ -305,8 +333,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "The credential does not look valid. Check it and try again." }, { status: 400 });
   }
 
+  let credentialToEncrypt = secret;
+  if (input.provider === "cloudflare_ai") {
+    const accountId = typeof input.accountId === "string" ? input.accountId.trim() : "";
+    if (!/^[a-f0-9]{32}$/i.test(accountId)) {
+      return NextResponse.json({ error: "Enter your 32-character Cloudflare Account ID." }, { status: 400 });
+    }
+    credentialToEncrypt = JSON.stringify({ api_token: secret, account_id: accountId });
+  }
+
   let encrypted;
-  try { encrypted = encryptCredential(secret); }
+  try { encrypted = encryptCredential(credentialToEncrypt); }
   catch (error) {
     const message = error instanceof Error ? error.message : "Credential vault is not configured.";
     return NextResponse.json({ error: message }, { status: 503 });
