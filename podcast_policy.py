@@ -128,7 +128,7 @@ def find_publication_mentions(text: str, publication_terms: list[str] | tuple[st
         return []
 
     found = []
-    seen = set()
+    occupied_spans = []
     for term in sorted(publication_terms, key=lambda item: -len(item)):
         candidate = _clean_label(term)
         if not candidate:
@@ -138,13 +138,14 @@ def find_publication_mentions(text: str, publication_terms: list[str] | tuple[st
             flags=re.IGNORECASE,
         )
         match = pattern.search(text)
-        if match:
-            key = match.group(0).casefold()
-            if key not in seen:
-                seen.add(key)
-                found.append(match.group(0))
+        if not match:
+            continue
+        span = match.span()
+        if any(span[0] < end and start < span[1] for start, end in occupied_spans):
+            continue
+        occupied_spans.append(span)
+        found.append(match.group(0))
     return found
-
 
 def assert_no_publication_mentions(
     text: str,
