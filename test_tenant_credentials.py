@@ -107,7 +107,10 @@ class CredentialIsolationTests(unittest.TestCase):
 
     def test_credentials_are_requested_only_for_the_current_owner(self):
         db = WorkspaceScopedDatabase({
-            "customer-a": [encrypted_row("groq", "customer-a-groq-key")],
+            "customer-a": [
+                encrypted_row("groq", "customer-a-groq-key"),
+                encrypted_row("openrouter", "customer-a-openrouter-key"),
+            ],
             "customer-b": [encrypted_row("groq", "customer-b-groq-key")],
         })
 
@@ -117,6 +120,10 @@ class CredentialIsolationTests(unittest.TestCase):
         self.assertEqual(
             json.loads(a["groq"])["credential"],
             "customer-a-groq-key",
+        )
+        self.assertEqual(
+            json.loads(a["openrouter"])["credential"],
+            "customer-a-openrouter-key",
         )
         self.assertEqual(
             json.loads(b["groq"])["credential"],
