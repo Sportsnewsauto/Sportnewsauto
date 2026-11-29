@@ -45,7 +45,7 @@ class PublicationPolicyTests(unittest.TestCase):
     def test_finds_outlet_names_case_insensitively(self):
         terms = load_publication_terms(config=self.config)
         text = "The report appeared on BBC Sport before the match."
-        self.assertEqual(find_publication_mentions(text, terms), ["BBC"])
+        self.assertEqual(find_publication_mentions(text, terms), ["BBC Sport"])
 
     def test_matches_whole_names_not_embedded_words(self):
         terms = ["The Daily Beacon"]
