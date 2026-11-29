@@ -72,8 +72,8 @@ def main():
 
     narration_text = "\n\n".join(sections).strip()
 
-    # Expand common news and sports abbreviations before text-to-speech.
-    # The writing prompt also instructs the model to use full names from the start.
+    # Expand common organization and technical abbreviations before text-to-speech.
+    # The writing prompt also instructs the model to use spoken forms from the start.
     expansions = {
         "U.S.A.": "United States of America",
         "U.S.": "United States",
