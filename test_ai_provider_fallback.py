@@ -16,6 +16,9 @@ from ai_provider_fallback import (
     generate_openrouter_content,
     generate_zai_content,
     is_provider_quota_error,
+    RUN_DISABLED_PROVIDERS,
+    disable_provider_for_run,
+    provider_enabled_for_run,
 )
 
 
@@ -233,6 +236,25 @@ class ProviderQuotaDetectionTests(unittest.TestCase):
         error = requests.HTTPError("HTTP 503 Service Unavailable")
         error.response = SimpleNamespace(status_code=503)
         self.assertFalse(is_provider_quota_error(error))
+
+
+
+
+class ProviderCircuitBreakerTests(unittest.TestCase):
+    def tearDown(self):
+        RUN_DISABLED_PROVIDERS.clear()
+
+    def test_provider_is_skipped_for_remaining_generation_process(self):
+        self.assertTrue(provider_enabled_for_run("groq"))
+        disable_provider_for_run("groq")
+        self.assertFalse(provider_enabled_for_run("groq"))
+        self.assertTrue(provider_enabled_for_run("gemini"))
+
+    def test_provider_names_are_normalized_and_unknown_names_ignored(self):
+        disable_provider_for_run(" OpenRouter ")
+        disable_provider_for_run("unknown")
+        self.assertFalse(provider_enabled_for_run("openrouter"))
+        self.assertFalse(provider_enabled_for_run("unknown"))
 
 
 if __name__ == "__main__":
