@@ -291,7 +291,7 @@ def generate_metadata(client, prompt, publication_terms=None):
 
     if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
-            print("Trying Cloudflare Workers AI free GLM-4.7-Flash for metadata.", flush=True)
+            print("Trying Cloudflare Workers AI Gemma 4 26B A4B for metadata.", flush=True)
             metadata = generate_cloudflare_workers_ai_content(
                 prompt,
                 cloudflare_token,

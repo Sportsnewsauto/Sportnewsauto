@@ -434,7 +434,7 @@ export async function POST(request: NextRequest) {
       gemini: { url: "https://generativelanguage.googleapis.com/v1beta/models", headers: { "x-goog-api-key": secret } },
       openrouter: { url: "https://openrouter.ai/api/v1/key", headers: { Authorization: "Bearer " + secret } },
       cloudflare_ai: {
-        url: "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(cloudflareAccountId) + "/ai/models/search?search=%40cf%2Fzai-org%2Fglm-4.7-flash",
+        url: "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(cloudflareAccountId) + "/ai/models/search?search=%40cf%2Fgoogle%2Fgemma-4-26b-a4b-it",
         headers: { Authorization: "Bearer " + secret },
       },
       zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", headers: { Authorization: "Bearer " + secret } },

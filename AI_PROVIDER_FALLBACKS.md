@@ -7,20 +7,20 @@ Podcasti uses the following provider order for both podcast scripts and episode 
 3. **OpenRouter** — third fallback, restricted to free NVIDIA Nemotron models only:
    - `nvidia/nemotron-3.5-lightning:free`
    - `nvidia/nemotron-3-ultra-550b-a55b:free`
-4. **Cloudflare Workers AI** — fourth fallback, fixed to `@cf/zai-org/glm-4.7-flash`.
+4. **Cloudflare Workers AI** — fourth fallback, fixed to Gemma 4 26B A4B: `@cf/google/gemma-4-26b-a4b-it`.
 5. **Z.AI** — fifth and final fallback, fixed to `glm-4.7-flash`.
 
-The two new providers use only the named GLM-4.7-Flash model IDs. The fallback does not automatically select another model or a paid model.
+Cloudflare's previous `@cf/zai-org/glm-4.7-flash` Workers AI model was retired on November 20, 2026. Podcasti now calls the supported Gemma 4 model through Cloudflare's OpenAI-compatible chat-completions endpoint. The Z.AI integration remains on its separate Z.AI-hosted GLM model. Podcasti does not dynamically select other Cloudflare models or silently switch to paid models.
 
 ## Connect Cloudflare Workers AI
 
 1. Find the Account ID in your Cloudflare dashboard.
 2. Create an account API token with **Workers AI Read** and **Workers AI Edit** permissions.
 3. In Podcasti, open Dashboard → API Connections.
-4. Find **Cloudflare Workers AI · Free GLM backup**.
+4. Find **Cloudflare Workers AI · Gemma 4 backup**.
 5. Enter the Account ID and API token, save, then verify the connection.
 
-Cloudflare's Workers Free allocation includes **10,000 Neurons per day** across the account. It resets at 00:00 UTC. Once the free daily allocation is exhausted, further Workers AI requests fail on the Free plan. Usage is shared with other Workers AI activity on the same Cloudflare account. Monitor consumption in Cloudflare's Workers AI dashboard.
+Cloudflare Workers Free includes **10,000 Neurons per day** across the account. It resets at 00:00 UTC, and usage is shared with other Workers AI activity on the same account. This Gemma 4 model is priced at **$0.10 per million input tokens** and **$0.30 per million output tokens**. On Workers Free, requests stop when the daily included allocation is exhausted. On Workers Paid, usage beyond the included allocation is billed at **$0.011 per 1,000 Neurons**. No paid plan or billing change is made by this code update. Monitor consumption in Cloudflare's Workers AI dashboard.
 
 ## Connect Z.AI
 

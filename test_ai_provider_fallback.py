@@ -128,11 +128,11 @@ class OpenRouterFallbackTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
 
-class AdditionalFreeProviderTests(unittest.TestCase):
+class AdditionalProviderFallbackTests(unittest.TestCase):
     ACCOUNT_ID = "a" * 32
 
     @patch("ai_provider_fallback.requests.post")
-    def test_cloudflare_uses_fixed_free_glm_model_and_account_scoped_endpoint(self, post):
+    def test_cloudflare_uses_gemma_4_model_and_account_scoped_endpoint(self, post):
         post.return_value = fake_response({
             "choices": [{"message": {"content": "Cloudflare test script."}}],
         })
@@ -151,7 +151,7 @@ class AdditionalFreeProviderTests(unittest.TestCase):
         )
         self.assertEqual(args.kwargs["headers"]["Authorization"], "Bearer test-cloudflare-token")
         self.assertEqual(args.kwargs["json"]["model"], CLOUDFLARE_WORKERS_AI_MODEL)
-        self.assertEqual(CLOUDFLARE_WORKERS_AI_MODEL, "@cf/zai-org/glm-4.7-flash")
+        self.assertEqual(CLOUDFLARE_WORKERS_AI_MODEL, "@cf/google/gemma-4-26b-a4b-it")
 
     @patch("ai_provider_fallback.requests.post")
     def test_cloudflare_rejects_invalid_account_id_before_request(self, post):
@@ -180,7 +180,7 @@ class AdditionalFreeProviderTests(unittest.TestCase):
 
     @patch("ai_provider_fallback.time.sleep")
     @patch("ai_provider_fallback.requests.post")
-    def test_additional_free_providers_do_not_retry_429(self, post, sleep):
+    def test_additional_providers_do_not_retry_429(self, post, sleep):
         post.return_value = fake_response(
             {"error": {"message": "rate limit"}},
             status=429,

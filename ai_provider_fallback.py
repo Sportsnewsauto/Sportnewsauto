@@ -240,7 +240,7 @@ def generate_openrouter_content(
     raise OpenRouterError("OpenRouter generation failed.") from last_error
 
 
-CLOUDFLARE_WORKERS_AI_MODEL = "@cf/zai-org/glm-4.7-flash"
+CLOUDFLARE_WORKERS_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 CLOUDFLARE_WORKERS_AI_CHAT_URL = (
     "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions"
 )
@@ -310,7 +310,7 @@ def _generate_openai_compatible_content(
             # Do not waste free quota by retrying a rate-limit response.
             if status == 429:
                 raise FreeProviderError(
-                    f"{provider_name} free-tier rate limit reached (HTTP 429)."
+                    f"{provider_name} rate limit reached (HTTP 429)."
                 ) from None
             if status in (400, 401, 403, 404, 405, 410, 422):
                 raise FreeProviderError(
@@ -353,7 +353,7 @@ def generate_cloudflare_workers_ai_content(
     max_tokens: int = 3500,
     required_json_fields: tuple[str, ...] | None = None,
 ):
-    """Generate content through Cloudflare Workers AI's free GLM-4.7-Flash model."""
+    """Generate content through Cloudflare Workers AI's Gemma 4 26B A4B model."""
     if not isinstance(account_id, str) or not account_id.strip():
         raise FreeProviderError("Cloudflare Workers AI Account ID is not configured.")
     if not re.fullmatch(r"[a-fA-F0-9]{32}", account_id.strip()):
