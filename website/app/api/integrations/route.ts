@@ -517,6 +517,25 @@ export async function POST(request: NextRequest) {
   }
 
   let credentialToEncrypt = secret;
+  if (input.provider === "gemini") {
+    // Replacing the primary key should not silently discard an already saved
+    // backup key. Keep it only when it differs from the new primary.
+    const { data: currentGemini } = await supabase.rpc("get_integration_credential", {
+      p_provider: "gemini",
+    });
+    const currentRow = Array.isArray(currentGemini) ? currentGemini[0] : currentGemini;
+    if (currentRow) {
+      try {
+        const existingKeys = parseGeminiKeys(decryptCredential(currentRow));
+        const existingBackup = existingKeys.find(key => key !== secret);
+        if (existingBackup) {
+          credentialToEncrypt = JSON.stringify({ api_keys: [secret, existingBackup] });
+        }
+      } catch {
+        // Preserve normal primary-key replacement when the old record cannot be read.
+      }
+    }
+  }
   if (input.provider === "cloudflare_ai") {
     const accountId = typeof input.accountId === "string" ? input.accountId.trim() : "";
     if (!/^[a-f0-9]{32}$/i.test(accountId)) {
