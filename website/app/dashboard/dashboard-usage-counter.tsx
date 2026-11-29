@@ -9,7 +9,7 @@ type DashboardUsageCounterProps = {
   initialCheckedAt: string;
   initialError?: boolean;
   timezone: string;
-  isAdmin: boolean;
+  isUnlimitedAccess: boolean;
 };
 
 export default function DashboardUsageCounter({
@@ -17,7 +17,7 @@ export default function DashboardUsageCounter({
   initialCheckedAt,
   initialError = false,
   timezone,
-  isAdmin,
+  isUnlimitedAccess,
 }: DashboardUsageCounterProps) {
   const supabase = useMemo(() => createClient(), []);
   const [count, setCount] = useState<number | null>(initialCount);
@@ -96,7 +96,7 @@ export default function DashboardUsageCounter({
           : updatedLabel
             ? `Live · updated at ${updatedLabel} · ${timezone}`
             : "Checking the latest published count…"}
-        {isAdmin ? " · Admin: unlimited" : ""}
+        {isUnlimitedAccess ? " · Unlimited access" : ""}
       </small>
     </>
   );
