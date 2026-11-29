@@ -453,7 +453,17 @@ def generate_gemini_content(
 
     last_error: BaseException | None = None
     for key_number, api_key in enumerate(keys, start=1):
-        client = genai.Client(api_key=api_key)
+        try:
+            client = genai.Client(api_key=api_key)
+        except Exception as exc:
+            last_error = exc
+            print(
+                f"Gemini key {key_number} could not initialize a client "
+                f"({type(exc).__name__}); trying the next saved key.",
+                flush=True,
+            )
+            continue
+
         for attempt in range(1, max_attempts_per_key + 1):
             try:
                 config_args = {
