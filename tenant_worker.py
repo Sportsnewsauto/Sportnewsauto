@@ -1090,7 +1090,8 @@ def run_pipeline(
                     )
                 completed_checkpoint["script_complete"] = True
                 job_payload["generation_checkpoint"] = completed_checkpoint
-                job_payload["generation_in_progress"] = False
+                # Keep the text-generation recovery flag active until the
+                # metadata file is also generated successfully.
                 persist_generation_checkpoint(
                     db, job_id, job_payload, completed_checkpoint
                 )
@@ -1108,6 +1109,22 @@ def run_pipeline(
                 check=True,
                 timeout=165 * 60,
             )
+
+            if filename == "generate_metadata.py":
+                metadata_checkpoint_path = workdir / "output" / "episode" / "youtube_metadata.json"
+                if not metadata_checkpoint_path.exists():
+                    raise RuntimeError(
+                        "Metadata generation exited without saving the required episode metadata."
+                    )
+                job_payload["generation_in_progress"] = False
+                persist_generation_checkpoint(
+                    db,
+                    job_id,
+                    job_payload,
+                    job_payload.get("generation_checkpoint") or read_generation_checkpoint(
+                        workdir, story or {}, minimum_narration_characters
+                    ),
+                )
 
         story_path = workdir / "output" / "selected_story.json"
         metadata_path = workdir / "output" / "episode" / "youtube_metadata.json"
