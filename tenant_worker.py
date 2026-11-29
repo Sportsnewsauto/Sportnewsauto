@@ -836,7 +836,50 @@ def process_publish_job(db: SupabaseRest, job: dict[str, Any]) -> None:
     )
 
 
+# A pipeline subprocess is allowed up to 165 minutes. Four hours gives it
+# additional shutdown/checkpoint time before treating its lease as abandoned.
+STALE_PROCESSING_TIMEOUT = timedelta(hours=4)
+
+
+def requeue_stale_processing_jobs(db: SupabaseRest, current: datetime | None = None) -> int:
+    """Return abandoned processing jobs to the queue without touching live or checkpointed jobs."""
+    now = current or now_utc()
+    cutoff = iso_utc(now - STALE_PROCESSING_TIMEOUT)
+    stale = db.select(
+        "publishing_jobs",
+        select="id,updated_at,payload",
+        status="eq.processing",
+        updated_at=f"lt.{cutoff}",
+        limit="100",
+    )
+    requeued = 0
+    for job in stale:
+        payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+        if payload.get("worker_stage") in {"spreaker_published", "spreaker_review_ready"}:
+            continue
+        # Compare the observed timestamp as a lightweight lease CAS. If another
+        # worker refreshed the job after our SELECT, this PATCH affects no row.
+        claimed = db.patch(
+            "publishing_jobs",
+            {
+                "id": f"eq.{job['id']}",
+                "status": "eq.processing",
+                "updated_at": f"eq.{job['updated_at']}",
+            },
+            {
+                "status": "queued",
+                "updated_at": iso_utc(now),
+                "last_error": "Recovered stale processing lease after the worker stopped reporting progress. The job was returned to the queue.",
+            },
+        )
+        if claimed:
+            requeued += 1
+            print(f"Requeued abandoned worker job {job['id']}.", flush=True)
+    return requeued
+
+
 def process_queued_jobs(db: SupabaseRest):
+    requeue_stale_processing_jobs(db)
     pending = db.select(
         "publishing_jobs",
         select="id,owner_id,job_type,status,payload",
