@@ -134,7 +134,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
           ...defaultSettings,
           ...data,
           minimum_narration_characters: Math.min(Number(data.minimum_narration_characters || defaultSettings.minimum_narration_characters), planLimit),
-          tts_voice: voiceExists && (adminWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
+          tts_voice: voiceExists && (fullAccessWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
           publishing_interval_hours: PUBLISHING_INTERVALS.includes(savedInterval as (typeof PUBLISHING_INTERVALS)[number])
             ? savedInterval
             : defaultSettings.publishing_interval_hours,
