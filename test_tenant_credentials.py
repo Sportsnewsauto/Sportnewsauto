@@ -138,6 +138,7 @@ class CredentialIsolationTests(unittest.TestCase):
             "SPREAKER_ACCESS_TOKEN": "platform-spreaker-token",
             "GROQ_API_KEY": "platform-groq-key",
             "GEMINI_API_KEY": "platform-gemini-key",
+            "OPENROUTER_API_KEY": "platform-openrouter-key",
             "AI_WRITING_INSTRUCTIONS": "unwanted external prompt override",
         }
         base_env = {"PATH": "/usr/bin", **platform_values}
@@ -147,14 +148,16 @@ class CredentialIsolationTests(unittest.TestCase):
             settings={"ai_model": "customer-choice", "ai_provider": "gemini", "ai_writing_instructions": "customer prompt", "publishing_mode": "automatic"},
             groq_key="customer-a-groq-key",
             gemini_key="customer-a-gemini-key",
-            verified_providers={"groq", "gemini", "spreaker"},
+            verified_providers={"groq", "gemini", "openrouter", "spreaker"},
             spreaker_token="customer-a-spreaker-token",
             show_id="show-a",
             ad_slots=[],
+            openrouter_key="customer-a-openrouter-key",
         )
 
         self.assertEqual(env["GROQ_API_KEY"], "customer-a-groq-key")
         self.assertEqual(env["GEMINI_API_KEY"], "customer-a-gemini-key")
+        self.assertEqual(env["OPENROUTER_API_KEY"], "customer-a-openrouter-key")
         self.assertEqual(env["SPREAKER_ACCESS_TOKEN"], "customer-a-spreaker-token")
         self.assertEqual(env["SPREAKER_SHOW_ID"], "show-a")
         self.assertEqual(env["GROQ_TEXT_MODEL"], "openai/gpt-oss-120b")
@@ -188,6 +191,44 @@ class CredentialIsolationTests(unittest.TestCase):
         self.assertEqual(env["GROQ_API_KEY"], "customer-groq-key")
         self.assertEqual(env["GEMINI_API_KEY"], "")
 
+    def test_openrouter_is_supported_as_a_standalone_verified_ai_provider(self):
+        env = tenant_worker.build_workspace_process_env(
+            {
+                "PATH": "/usr/bin",
+                "GROQ_API_KEY": "platform-groq-key",
+                "GEMINI_API_KEY": "platform-gemini-key",
+                "OPENROUTER_API_KEY": "platform-openrouter-key",
+            },
+            settings={},
+            groq_key="",
+            gemini_key="",
+            verified_providers={"openrouter", "spreaker"},
+            spreaker_token="customer-spreaker-token",
+            show_id="show-openrouter",
+            ad_slots=[],
+            openrouter_key="customer-openrouter-key",
+        )
+
+        self.assertEqual(env["GROQ_API_KEY"], "")
+        self.assertEqual(env["GEMINI_API_KEY"], "")
+        self.assertEqual(env["OPENROUTER_API_KEY"], "customer-openrouter-key")
+        self.assertNotEqual(env["OPENROUTER_API_KEY"], "platform-openrouter-key")
+
+    def test_unverified_openrouter_key_is_not_passed_to_workspace_pipeline(self):
+        env = tenant_worker.build_workspace_process_env(
+            {"PATH": "/usr/bin", "OPENROUTER_API_KEY": "platform-openrouter-key"},
+            settings={},
+            groq_key="",
+            gemini_key="",
+            verified_providers={"spreaker"},
+            spreaker_token="customer-spreaker-token",
+            show_id="show-a",
+            ad_slots=[],
+            openrouter_key="customer-unverified-openrouter-key",
+        )
+
+        self.assertEqual(env["OPENROUTER_API_KEY"], "")
+
     def test_groq_is_primary_and_verified_gemini_is_fallback_for_every_workspace(self):
         env = tenant_worker.build_workspace_process_env(
             {
@@ -198,14 +239,16 @@ class CredentialIsolationTests(unittest.TestCase):
             settings={"ai_provider": "gemini", "ai_model": "customer-choice"},
             groq_key="customer-groq-key",
             gemini_key="customer-gemini-key",
-            verified_providers={"groq", "gemini", "spreaker"},
+            verified_providers={"groq", "gemini", "openrouter", "spreaker"},
             spreaker_token="customer-spreaker-token",
             show_id="show-b",
             ad_slots=[],
+            openrouter_key="customer-openrouter-key",
         )
 
         self.assertEqual(env["GROQ_API_KEY"], "customer-groq-key")
         self.assertEqual(env["GEMINI_API_KEY"], "customer-gemini-key")
+        self.assertEqual(env["OPENROUTER_API_KEY"], "customer-openrouter-key")
         self.assertEqual(env["GROQ_TEXT_MODEL"], "openai/gpt-oss-120b")
         self.assertEqual(env["GEMINI_TEXT_MODEL"], "gemini-3.5-flash-lite")
         self.assertEqual(env["SPREAKER_ACCESS_TOKEN"], "customer-spreaker-token")
