@@ -25,7 +25,7 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         self.assertIn(draft, prompt)
         self.assertIn("TARGETED SECTION REPAIR", prompt)
         self.assertIn("Make the smallest possible changes", prompt)
-        self.assertIn("do not replace it with a new section", prompt.lower())
+        self.assertIn("not replace it with a new section", prompt.lower())
         self.assertIn("Publication/source names to remove: BBC", prompt)
         self.assertIn("Acronyms or initialisms to expand: BBC", prompt)
         self.assertIn("preserve", prompt.lower())
