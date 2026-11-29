@@ -619,7 +619,7 @@ def build_workspace_process_env(
         list(gemini_keys or ([gemini_key] if gemini_key else []))
         if "gemini" in verified_providers else []
     )
-    if gemini_key and gemini_key not in gemini_keys_for_run:
+    if "gemini" in verified_providers and gemini_key and gemini_key not in gemini_keys_for_run:
         gemini_keys_for_run.insert(0, gemini_key)
     gemini_for_run = gemini_keys_for_run[0] if gemini_keys_for_run else ""
     openrouter_for_run = openrouter_key if "openrouter" in verified_providers else ""
