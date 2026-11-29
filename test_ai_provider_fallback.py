@@ -15,6 +15,7 @@ from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
     generate_zai_content,
+    is_provider_quota_error,
 )
 
 
@@ -210,6 +211,28 @@ class AdditionalFreeProviderTests(unittest.TestCase):
         self.assertEqual(result["title"], "Episode")
         self.assertEqual(result["tags"], ["news"])
 
+
+
+
+
+class ProviderQuotaDetectionTests(unittest.TestCase):
+    def test_http_429_is_detected_without_retrying_same_provider(self):
+        error = requests.HTTPError("HTTP 429 Too Many Requests")
+        error.response = SimpleNamespace(status_code=429)
+        self.assertTrue(is_provider_quota_error(error))
+
+    def test_google_api_code_429_is_detected(self):
+        error = RuntimeError("quota exceeded")
+        error.code = 429
+        self.assertTrue(is_provider_quota_error(error))
+
+    def test_resource_exhausted_marker_is_detected(self):
+        self.assertTrue(is_provider_quota_error(RuntimeError("RESOURCE_EXHAUSTED")))
+
+    def test_server_error_is_not_misclassified_as_quota_exhaustion(self):
+        error = requests.HTTPError("HTTP 503 Service Unavailable")
+        error.response = SimpleNamespace(status_code=503)
+        self.assertFalse(is_provider_quota_error(error))
 
 
 if __name__ == "__main__":

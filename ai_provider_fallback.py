@@ -35,6 +35,34 @@ def _status_code(exc: BaseException) -> int | None:
         return None
 
 
+def is_provider_quota_error(exc: BaseException) -> bool:
+    """Identify exhausted quotas/rate limits that should trigger provider failover immediately."""
+    status = _status_code(exc)
+    if status == 429:
+        return True
+
+    code = getattr(exc, "code", None)
+    try:
+        if code is not None and int(code) == 429:
+            return True
+    except (TypeError, ValueError):
+        pass
+
+    message = f"{type(exc).__name__}: {exc} {code or ''}".upper()
+    quota_markers = (
+        "RESOURCE_EXHAUSTED",
+        "QUOTA_EXCEEDED",
+        "QUOTA EXCEEDED",
+        "RATE_LIMIT",
+        "RATE LIMIT",
+        "TOO MANY REQUESTS",
+        "DAILY LIMIT",
+        "REQUESTS PER MINUTE",
+        "FREE TIER LIMIT",
+    )
+    return any(marker in message for marker in quota_markers)
+
+
 def _is_retryable(exc: BaseException) -> bool:
     status = _status_code(exc)
     if status is not None:

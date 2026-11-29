@@ -13,6 +13,7 @@ from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
     generate_zai_content,
+    is_provider_quota_error,
 )
 
 from google import genai
@@ -105,6 +106,20 @@ def generate_metadata(client, prompt):
     zai_key = os.getenv("ZAI_API_KEY")
     last_provider_error = None
     required_fields = ("title", "description", "tags")
+    configured_providers = [
+        name for name, available in (
+            ("Groq", bool(groq_key)),
+            ("Gemini", bool(gemini_key and client is not None)),
+            ("OpenRouter", bool(openrouter_key)),
+            ("Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
+            ("Z.AI", bool(zai_key)),
+        ) if available
+    ]
+    print(
+        "Configured AI providers for metadata: "
+        + (" -> ".join(configured_providers) if configured_providers else "none"),
+        flush=True,
+    )
 
     if groq_key:
         model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
@@ -142,6 +157,14 @@ def generate_metadata(client, prompt):
                 return metadata
             except Exception as exc:
                 last_provider_error = exc
+                if is_provider_quota_error(exc):
+                    print(
+                        f"Groq metadata rate/quota limit detected ({type(exc).__name__}); "
+                        "skipping remaining Groq retries and switching to Gemini.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    break
                 if is_permanent_error(exc):
                     print(
                         "Groq returned a permanent error; moving to the next configured AI provider.",
@@ -198,6 +221,14 @@ def generate_metadata(client, prompt):
                 return metadata
             except Exception as exc:
                 last_provider_error = exc
+                if is_provider_quota_error(exc):
+                    print(
+                        f"Gemini metadata rate/quota limit detected ({type(exc).__name__}); "
+                        "switching immediately to OpenRouter.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    break
                 if is_permanent_error(exc):
                     print(
                         "Gemini returned a permanent error; moving to the next configured AI provider.",
