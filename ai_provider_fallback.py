@@ -310,7 +310,7 @@ def _generate_openai_compatible_content(
             # Do not waste free quota by retrying a rate-limit response.
             if status == 429:
                 raise FreeProviderError(
-                    f"{provider_name} free-tier rate limit reached (HTTP 429)."
+                    f"{provider_name} rate limit reached (HTTP 429)."
                 ) from None
             if status in (400, 401, 403, 404, 405, 410, 422):
                 raise FreeProviderError(
