@@ -953,8 +953,139 @@ def run_pipeline(
             gemini_keys=gemini_keys,
         )
 
+        generation_checkpoint = job_payload.get("generation_checkpoint")
+        if not isinstance(generation_checkpoint, dict):
+            generation_checkpoint = None
+
+        if generation_checkpoint:
+            checkpoint_minimum = int(
+                generation_checkpoint.get("minimum_narration_characters") or minimum_narration_characters
+            )
+            minimum_narration_characters = min(
+                maximum_narration_characters,
+                max(5000, checkpoint_minimum),
+            )
+            config["minimum_narration_characters"] = minimum_narration_characters
+            story = restore_generation_checkpoint(workdir, generation_checkpoint)
+            print(
+                f"[{owner_id}] Resuming the same selected story from "
+                f"{len(generation_checkpoint.get('sections') or [])} saved section(s).",
+                flush=True,
+            )
+        else:
+            story = None
+
         for filename in SCRIPT_FILES:
+            if filename == "fetch_news.py" and generation_checkpoint:
+                print(
+                    f"[{owner_id}] Skipping source fetch; restoring the original selected story.",
+                    flush=True,
+                )
+                continue
+
             print(f"[{owner_id}] Running {filename}", flush=True)
+
+            if filename == "generate_script.py":
+                story_path_for_script = workdir / "output" / "selected_story.json"
+                if not story_path_for_script.exists():
+                    raise RuntimeError("The selected story was not saved before script generation.")
+                if story is None:
+                    story = json.loads(story_path_for_script.read_text(encoding="utf-8"))
+                    episode_workdir = workdir / "output" / "episode"
+                    episode_workdir.mkdir(parents=True, exist_ok=True)
+                    progress_path = episode_workdir / "sections_progress.json"
+                    if not progress_path.exists():
+                        progress_path.write_text(
+                            json.dumps({
+                                "headline": story.get("title", ""),
+                                "completed_sections": 0,
+                                "current_narration_characters": 0,
+                                "minimum_required_characters": minimum_narration_characters,
+                                "sections": [],
+                                "conclusion_completed": False,
+                            }, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                    checkpoint = read_generation_checkpoint(
+                        workdir, story, minimum_narration_characters
+                    )
+                    persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
+
+                job_payload["generation_in_progress"] = True
+                persist_generation_checkpoint(
+                    db,
+                    job_id,
+                    job_payload,
+                    job_payload.get("generation_checkpoint") or read_generation_checkpoint(
+                        workdir, story, minimum_narration_characters
+                    ),
+                )
+
+                generation_error = None
+                for generation_cycle in range(1, 4):
+                    print(
+                        f"[{owner_id}] Script completion attempt {generation_cycle} of 3.",
+                        flush=True,
+                    )
+                    try:
+                        run_script_with_progress_checkpoint(
+                            db,
+                            job_id,
+                            job_payload,
+                            filename,
+                            workdir,
+                            env,
+                            story,
+                            minimum_narration_characters,
+                        )
+                        generation_error = None
+                        break
+                    except subprocess.TimeoutExpired as exc:
+                        generation_error = exc
+                        print(
+                            f"[{owner_id}] Script generation reached its execution limit. "
+                            "Its accepted sections are saved for the next worker run.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        break
+                    except subprocess.CalledProcessError as exc:
+                        generation_error = exc
+                        print(
+                            f"[{owner_id}] Script generation attempt {generation_cycle} failed; "
+                            "accepted sections remain checkpointed.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        if generation_cycle < 3:
+                            time_module.sleep(10 * generation_cycle)
+
+                if generation_error is not None:
+                    job_payload["generation_in_progress"] = True
+                    raise RuntimeError(
+                        "Script generation is still incomplete after three recovery attempts."
+                    ) from generation_error
+
+                completed_checkpoint = read_generation_checkpoint(
+                    workdir, story, minimum_narration_characters
+                )
+                if not completed_checkpoint.get("script_complete"):
+                    raise RuntimeError(
+                        "Script generator exited without a complete saved script and conclusion."
+                    )
+                completed_checkpoint["script_complete"] = True
+                job_payload["generation_checkpoint"] = completed_checkpoint
+                job_payload["generation_in_progress"] = False
+                persist_generation_checkpoint(
+                    db, job_id, job_payload, completed_checkpoint
+                )
+                print(
+                    f"[{owner_id}] Complete script saved with "
+                    f"{len(completed_checkpoint['sections'])} accepted sections.",
+                    flush=True,
+                )
+                continue
+
             subprocess.run(
                 [sys.executable, filename],
                 cwd=workdir,
@@ -1002,6 +1133,9 @@ def run_pipeline(
         # a recovery checkpoint on the job before saving the Episodes row.
         # If Supabase times out while writing the episode, the next worker run
         # can finish the database save without generating or publishing again.
+        job_payload.pop("generation_checkpoint", None)
+        job_payload.pop("generation_in_progress", None)
+        job_payload.pop("generation_retry_count", None)
         saved_payload = checkpoint_published_episode(db, job_id, job_payload, episode)
         job_payload.clear()
         job_payload.update(saved_payload)
@@ -1234,6 +1368,14 @@ def process_queued_jobs(db: SupabaseRest):
                     f"[{owner_id}] Spreaker checkpoint recovered after a database response error; job queued for finalization.",
                     flush=True,
                 )
+                continue
+
+            if (
+                job.get("job_type") == "generate_episode"
+                and payload.get("generation_in_progress")
+                and isinstance(payload.get("generation_checkpoint"), dict)
+            ):
+                queue_generation_retry(db, job_id, payload, exc)
                 continue
 
             mark_job(db, job_id, "failed", str(exc))
