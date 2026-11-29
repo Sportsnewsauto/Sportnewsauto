@@ -14,6 +14,8 @@ from ai_provider_fallback import (
     generate_openrouter_content,
     generate_zai_content,
     is_provider_quota_error,
+    disable_provider_for_run,
+    provider_enabled_for_run,
 )
 
 from google import genai
@@ -106,22 +108,30 @@ def generate_metadata(client, prompt):
     zai_key = os.getenv("ZAI_API_KEY")
     last_provider_error = None
     required_fields = ("title", "description", "tags")
-    configured_providers = [
-        name for name, available in (
-            ("Groq", bool(groq_key)),
-            ("Gemini", bool(gemini_key and client is not None)),
-            ("OpenRouter", bool(openrouter_key)),
-            ("Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
-            ("Z.AI", bool(zai_key)),
-        ) if available
-    ]
+    provider_configuration = (
+        ("groq", "Groq", bool(groq_key)),
+        ("gemini", "Gemini", bool(gemini_key and client is not None)),
+        ("openrouter", "OpenRouter", bool(openrouter_key)),
+        ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
+        ("zai", "Z.AI", bool(zai_key)),
+    )
+    configured_providers = [label for key, label, configured in provider_configuration
+                             if configured and provider_enabled_for_run(key)]
+    skipped_providers = [label for key, label, configured in provider_configuration
+                         if configured and not provider_enabled_for_run(key)]
     print(
         "Configured AI providers for metadata: "
         + (" -> ".join(configured_providers) if configured_providers else "none"),
         flush=True,
     )
+    if skipped_providers:
+        print(
+            "Skipped for this generation process after a previous provider failure: "
+            + ", ".join(skipped_providers),
+            flush=True,
+        )
 
-    if groq_key:
+    if groq_key and provider_enabled_for_run("groq"):
         model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
@@ -158,6 +168,7 @@ def generate_metadata(client, prompt):
             except Exception as exc:
                 last_provider_error = exc
                 if is_provider_quota_error(exc):
+                    disable_provider_for_run("groq")
                     print(
                         f"Groq metadata rate/quota limit detected ({type(exc).__name__}); "
                         "skipping remaining Groq retries and switching to Gemini.",
@@ -166,6 +177,7 @@ def generate_metadata(client, prompt):
                     )
                     break
                 if is_permanent_error(exc):
+                    disable_provider_for_run("groq")
                     print(
                         "Groq returned a permanent error; moving to the next configured AI provider.",
                         file=sys.stderr,
@@ -176,6 +188,7 @@ def generate_metadata(client, prompt):
                     exc, (json.JSONDecodeError, ValueError, KeyError)
                 )
                 if not retryable or attempt >= MAX_ATTEMPTS:
+                    disable_provider_for_run("groq")
                     print(
                         f"Groq metadata unavailable ({type(exc).__name__}); "
                         "moving to the next configured AI provider.",
@@ -192,7 +205,7 @@ def generate_metadata(client, prompt):
                 )
                 time.sleep(delay)
 
-    if client is not None and gemini_key:
+    if client is not None and gemini_key and provider_enabled_for_run("gemini"):
         print("Falling back to Gemini for episode metadata.", flush=True)
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
@@ -222,6 +235,7 @@ def generate_metadata(client, prompt):
             except Exception as exc:
                 last_provider_error = exc
                 if is_provider_quota_error(exc):
+                    disable_provider_for_run("gemini")
                     print(
                         f"Gemini metadata rate/quota limit detected ({type(exc).__name__}); "
                         "switching immediately to OpenRouter.",
@@ -230,6 +244,7 @@ def generate_metadata(client, prompt):
                     )
                     break
                 if is_permanent_error(exc):
+                    disable_provider_for_run("gemini")
                     print(
                         "Gemini returned a permanent error; moving to the next configured AI provider.",
                         file=sys.stderr,
@@ -240,6 +255,7 @@ def generate_metadata(client, prompt):
                     exc, (json.JSONDecodeError, ValueError, KeyError)
                 )
                 if not retryable or attempt >= MAX_ATTEMPTS:
+                    disable_provider_for_run("gemini")
                     print(
                         f"Gemini metadata unavailable ({type(exc).__name__}); "
                         "moving to the next configured AI provider.",
@@ -256,7 +272,7 @@ def generate_metadata(client, prompt):
                 )
                 time.sleep(delay)
 
-    if openrouter_key:
+    if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
             print(
                 "Groq and Gemini did not generate metadata. "
@@ -271,6 +287,7 @@ def generate_metadata(client, prompt):
                 required_json_fields=required_fields,
             )
         except Exception as exc:
+            disable_provider_for_run("openrouter")
             last_provider_error = exc
             print(
                 f"OpenRouter metadata unavailable ({type(exc).__name__}); "
@@ -279,7 +296,7 @@ def generate_metadata(client, prompt):
                 flush=True,
             )
 
-    if cloudflare_token and cloudflare_account_id:
+    if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
             print("Trying Cloudflare Workers AI free GLM-4.7-Flash for metadata.", flush=True)
             return generate_cloudflare_workers_ai_content(
@@ -291,6 +308,7 @@ def generate_metadata(client, prompt):
                 required_json_fields=required_fields,
             )
         except Exception as exc:
+            disable_provider_for_run("cloudflare_ai")
             last_provider_error = exc
             print(
                 f"Cloudflare Workers AI metadata unavailable ({type(exc).__name__}); "
@@ -299,7 +317,7 @@ def generate_metadata(client, prompt):
                 flush=True,
             )
 
-    if zai_key:
+    if zai_key and provider_enabled_for_run("zai"):
         try:
             print("Trying Z.AI free GLM-4.7-Flash for metadata.", flush=True)
             return generate_zai_content(
@@ -310,6 +328,7 @@ def generate_metadata(client, prompt):
                 required_json_fields=required_fields,
             )
         except Exception as exc:
+            disable_provider_for_run("zai")
             last_provider_error = exc
             print(f"Z.AI metadata unavailable ({type(exc).__name__}).", file=sys.stderr, flush=True)
 

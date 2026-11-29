@@ -18,6 +18,8 @@ from ai_provider_fallback import (
     generate_openrouter_content,
     generate_zai_content,
     is_provider_quota_error,
+    disable_provider_for_run,
+    provider_enabled_for_run,
 )
 
 
@@ -125,22 +127,30 @@ def generate_content_with_retry(client, prompt):
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
     zai_key = os.getenv("ZAI_API_KEY")
     last_provider_error = None
-    configured_providers = [
-        name for name, available in (
-            ("Groq", bool(groq_key)),
-            ("Gemini", bool(gemini_key and client is not None)),
-            ("OpenRouter", bool(openrouter_key)),
-            ("Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
-            ("Z.AI", bool(zai_key)),
-        ) if available
-    ]
+    provider_configuration = (
+        ("groq", "Groq", bool(groq_key)),
+        ("gemini", "Gemini", bool(gemini_key and client is not None)),
+        ("openrouter", "OpenRouter", bool(openrouter_key)),
+        ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
+        ("zai", "Z.AI", bool(zai_key)),
+    )
+    configured_providers = [label for key, label, configured in provider_configuration
+                             if configured and provider_enabled_for_run(key)]
+    skipped_providers = [label for key, label, configured in provider_configuration
+                         if configured and not provider_enabled_for_run(key)]
     print(
         "Configured AI providers for this script section: "
         + (" -> ".join(configured_providers) if configured_providers else "none"),
         flush=True,
     )
+    if skipped_providers:
+        print(
+            "Skipped for this generation process after a previous provider failure: "
+            + ", ".join(skipped_providers),
+            flush=True,
+        )
 
-    if groq_key:
+    if groq_key and provider_enabled_for_run("groq"):
         groq_model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
         for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
             try:
@@ -168,6 +178,7 @@ def generate_content_with_retry(client, prompt):
             except Exception as exc:
                 last_provider_error = exc
                 if is_provider_quota_error(exc):
+                    disable_provider_for_run("groq")
                     print(
                         f"Groq rate/quota limit detected ({type(exc).__name__}); "
                         "skipping remaining Groq retries and switching to Gemini.",
@@ -175,6 +186,7 @@ def generate_content_with_retry(client, prompt):
                     )
                     break
                 if is_permanent_api_error(exc) or not is_retryable_api_error(exc):
+                    disable_provider_for_run("groq")
                     print(
                         f"Groq unavailable for this request ({type(exc).__name__}); "
                         "moving to the next configured AI provider.",
@@ -183,6 +195,7 @@ def generate_content_with_retry(client, prompt):
                     break
 
                 if attempt >= MAX_PROVIDER_ATTEMPTS:
+                    disable_provider_for_run("groq")
                     print(
                         f"Groq remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts; "
                         "moving to the next configured AI provider.",
@@ -198,7 +211,7 @@ def generate_content_with_retry(client, prompt):
                 )
                 time.sleep(delay)
 
-    if client is not None and gemini_key:
+    if client is not None and gemini_key and provider_enabled_for_run("gemini"):
         print("Trying Gemini after the Groq attempt.", flush=True)
         for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
             try:
@@ -217,6 +230,7 @@ def generate_content_with_retry(client, prompt):
             except Exception as exc:
                 last_provider_error = exc
                 if is_provider_quota_error(exc):
+                    disable_provider_for_run("gemini")
                     print(
                         f"Gemini rate/quota limit detected ({type(exc).__name__}); "
                         "switching immediately to OpenRouter.",
@@ -224,6 +238,7 @@ def generate_content_with_retry(client, prompt):
                     )
                     break
                 if is_permanent_api_error(exc):
+                    disable_provider_for_run("gemini")
                     print(
                         f"Gemini returned a permanent error ({type(exc).__name__}); "
                         "moving to the next configured AI provider.",
@@ -231,6 +246,7 @@ def generate_content_with_retry(client, prompt):
                     )
                     break
                 if not is_retryable_api_error(exc) and not isinstance(exc, RuntimeError):
+                    disable_provider_for_run("gemini")
                     print(
                         f"Gemini could not complete this request ({type(exc).__name__}); "
                         "moving to the next configured AI provider.",
@@ -238,6 +254,7 @@ def generate_content_with_retry(client, prompt):
                     )
                     break
                 if attempt >= MAX_PROVIDER_ATTEMPTS:
+                    disable_provider_for_run("gemini")
                     print(
                         f"Gemini remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts; "
                         "moving to the next configured AI provider.",
@@ -253,7 +270,7 @@ def generate_content_with_retry(client, prompt):
                 )
                 time.sleep(delay)
 
-    if openrouter_key:
+    if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
             print(
                 "Groq and Gemini did not complete this request. "
@@ -267,6 +284,7 @@ def generate_content_with_retry(client, prompt):
                 max_tokens=3500,
             )
         except Exception as exc:
+            disable_provider_for_run("openrouter")
             last_provider_error = exc
             print(
                 f"OpenRouter unavailable ({type(exc).__name__}); "
@@ -274,7 +292,7 @@ def generate_content_with_retry(client, prompt):
                 flush=True,
             )
 
-    if cloudflare_token and cloudflare_account_id:
+    if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
             print("Trying Cloudflare Workers AI free GLM-4.7-Flash fallback.", flush=True)
             return generate_cloudflare_workers_ai_content(
@@ -285,6 +303,7 @@ def generate_content_with_retry(client, prompt):
                 max_tokens=3500,
             )
         except Exception as exc:
+            disable_provider_for_run("cloudflare_ai")
             last_provider_error = exc
             print(
                 f"Cloudflare Workers AI unavailable ({type(exc).__name__}); "
@@ -292,7 +311,7 @@ def generate_content_with_retry(client, prompt):
                 flush=True,
             )
 
-    if zai_key:
+    if zai_key and provider_enabled_for_run("zai"):
         try:
             print("Trying Z.AI free GLM-4.7-Flash fallback.", flush=True)
             return generate_zai_content(
@@ -302,6 +321,7 @@ def generate_content_with_retry(client, prompt):
                 max_tokens=3500,
             )
         except Exception as exc:
+            disable_provider_for_run("zai")
             last_provider_error = exc
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 

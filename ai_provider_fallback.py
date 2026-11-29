@@ -14,6 +14,24 @@ from typing import Iterable
 import requests
 
 
+# Provider health is scoped to one Python process (one episode script or metadata run).
+# A quota/auth failure disables that provider for remaining sections, rather than
+# hammering it again for every newly generated section.
+RUN_DISABLED_PROVIDERS: set[str] = set()
+SUPPORTED_PROVIDER_NAMES = frozenset({"groq", "gemini", "openrouter", "cloudflare_ai", "zai"})
+
+
+def disable_provider_for_run(provider: str) -> None:
+    name = str(provider).strip().casefold()
+    if name in SUPPORTED_PROVIDER_NAMES:
+        RUN_DISABLED_PROVIDERS.add(name)
+
+
+def provider_enabled_for_run(provider: str) -> bool:
+    name = str(provider).strip().casefold()
+    return name in SUPPORTED_PROVIDER_NAMES and name not in RUN_DISABLED_PROVIDERS
+
+
 OPENROUTER_CHAT_COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_FREE_MODELS = (
     "nvidia/nemotron-3.5-lightning:free",
