@@ -301,7 +301,7 @@ def generate_content_with_retry(client, prompt):
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 
     if not (
-        groq_key or gemini_key or openrouter_key
+        groq_key or gemini_keys or openrouter_key
         or (cloudflare_token and cloudflare_account_id) or zai_key
     ):
         raise RuntimeError(
