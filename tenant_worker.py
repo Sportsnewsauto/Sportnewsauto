@@ -204,7 +204,7 @@ def load_credentials(db: SupabaseRest, owner_id: str) -> dict[str, str]:
     credentials: dict[str, str] = {}
     for row in rows:
         provider = row.get("provider")
-        if provider in {"spreaker", "groq", "gemini", "openrouter"}:
+        if provider in {"spreaker", "groq", "gemini", "openrouter", "cloudflare_ai", "zai"}:
             credentials[provider] = decrypt_record(row)
     return credentials
 
@@ -561,6 +561,9 @@ PLATFORM_SECRET_ENV_VARS = (
     "GROQ_API_KEY",
     "GEMINI_API_KEY",
     "OPENROUTER_API_KEY",
+    "CLOUDFLARE_WORKERS_AI_API_TOKEN",
+    "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
+    "ZAI_API_KEY",
 )
 
 
@@ -592,6 +595,9 @@ def build_workspace_process_env(
     show_id: str,
     ad_slots: list[dict[str, int]],
     openrouter_key: str = "",
+    cloudflare_ai_token: str = "",
+    cloudflare_ai_account_id: str = "",
+    zai_key: str = "",
 ) -> dict[str, str]:
     """Build a subprocess environment using only this workspace's provider credentials."""
     env = dict(base_env)
@@ -601,16 +607,22 @@ def build_workspace_process_env(
     # fixed platform writing policy.
     env.pop("AI_WRITING_INSTRUCTIONS", None)
 
-    # Every workspace uses the same fallback order: Groq, Gemini, then free-only OpenRouter.
-    # Only credentials verified for this workspace are passed into its subprocess.
+    # Keep the fallback order identical for every workspace. Only credentials
+    # verified for this workspace are passed into its generation subprocess.
     groq_for_run = groq_key if "groq" in verified_providers else ""
     gemini_for_run = gemini_key if "gemini" in verified_providers else ""
     openrouter_for_run = openrouter_key if "openrouter" in verified_providers else ""
+    cloudflare_token_for_run = cloudflare_ai_token if "cloudflare_ai" in verified_providers else ""
+    cloudflare_account_for_run = cloudflare_ai_account_id if "cloudflare_ai" in verified_providers else ""
+    zai_for_run = zai_key if "zai" in verified_providers else ""
 
     env.update({
         "GROQ_API_KEY": groq_for_run,
         "GEMINI_API_KEY": gemini_for_run,
         "OPENROUTER_API_KEY": openrouter_for_run,
+        "CLOUDFLARE_WORKERS_AI_API_TOKEN": cloudflare_token_for_run,
+        "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": cloudflare_account_for_run,
+        "ZAI_API_KEY": zai_for_run,
         "GROQ_TEXT_MODEL": "openai/gpt-oss-120b",
         "GEMINI_TEXT_MODEL": "gemini-3.5-flash-lite",
         "PODCAST_NAME": str(settings.get("podcast_name") or "Sports News Podcast"),
@@ -650,12 +662,30 @@ def run_pipeline(
     groq_key = credentials.get("groq", "")
     gemini_key = credentials.get("gemini", "")
     openrouter_key = credentials.get("openrouter", "")
-    if not (
+    cloudflare_ai_token = ""
+    cloudflare_ai_account_id = ""
+    cloudflare_bundle = credentials.get("cloudflare_ai", "")
+    if cloudflare_bundle:
+        try:
+            cloudflare_data = json.loads(cloudflare_bundle)
+            if isinstance(cloudflare_data, dict):
+                cloudflare_ai_token = str(cloudflare_data.get("api_token") or "")
+                cloudflare_ai_account_id = str(cloudflare_data.get("account_id") or "")
+        except json.JSONDecodeError:
+            print(f"[{owner_id}] Saved Cloudflare Workers AI credential is malformed; it will be skipped.", file=sys.stderr, flush=True)
+    zai_key = credentials.get("zai", "")
+    has_verified_ai = (
         ("groq" in verified and groq_key)
         or ("gemini" in verified and gemini_key)
         or ("openrouter" in verified and openrouter_key)
-    ):
-        raise RuntimeError("Connect and verify at least one AI provider (Groq, Google Gemini, or OpenRouter) in API Connections before enabling automation.")
+        or ("cloudflare_ai" in verified and cloudflare_ai_token and cloudflare_ai_account_id)
+        or ("zai" in verified and zai_key)
+    )
+    if not has_verified_ai:
+        raise RuntimeError(
+            "Connect and verify at least one AI provider (Groq, Google Gemini, "
+            "OpenRouter, Cloudflare Workers AI, or Z.AI) in API Connections before enabling automation."
+        )
 
     workspace_plan = effective_workspace_plan(workspace, now_utc())
     spreaker_token, _ = usable_spreaker_token(db, owner_id, credentials["spreaker"])
@@ -699,6 +729,9 @@ def run_pipeline(
             show_id=show_id,
             ad_slots=ad_slots,
             openrouter_key=openrouter_key,
+            cloudflare_ai_token=cloudflare_ai_token,
+            cloudflare_ai_account_id=cloudflare_ai_account_id,
+            zai_key=zai_key,
         )
 
         for filename in SCRIPT_FILES:
