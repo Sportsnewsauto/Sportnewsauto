@@ -24,6 +24,8 @@ MODEL = os.getenv(
 )
 
 MINIMUM_TOTAL_CHARACTERS = 13500
+MAX_PROVIDER_ATTEMPTS = 6
+MAX_SECTION_ATTEMPTS = 6
 
 SECTION_GOALS = [
     "Introduce the story, explain what happened, and establish why it matters.",
@@ -107,12 +109,11 @@ def retry_delay(attempt):
 
 
 def generate_content_with_retry(client, prompt):
-    """Generate with Groq or Gemini, retrying temporary failures until success."""
+    """Generate with bounded Groq retries, then use Gemini when configured."""
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key:
         groq_model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
-        attempt = 0
-        while True:
+        for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
             try:
                 response = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
@@ -148,22 +149,33 @@ def generate_content_with_retry(client, prompt):
                         f"Groq could not complete this request and Gemini is not configured: {exc}"
                     ) from exc
 
-                attempt += 1
+                if attempt >= MAX_PROVIDER_ATTEMPTS:
+                    if client is not None:
+                        print(
+                            f"Groq remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts. "
+                            "Falling back to Gemini.",
+                            flush=True,
+                        )
+                        break
+                    raise RuntimeError(
+                        f"Groq remained rate-limited after {MAX_PROVIDER_ATTEMPTS} attempts, "
+                        "and Gemini is not configured."
+                    ) from exc
+
                 delay = retry_delay(attempt - 1)
                 print(
                     f"Groq temporary failure or empty response: {exc}. "
-                    f"Retrying in {delay}s (attempt {attempt}; no attempt limit).",
+                    f"Retrying in {delay}s (attempt {attempt} of {MAX_PROVIDER_ATTEMPTS}).",
                     flush=True,
                 )
                 time.sleep(delay)
 
     if client is None:
         raise RuntimeError(
-            "GROQ_API_KEY is not configured and GEMINI_API_KEY is unavailable."
+            "GROQ_API_KEY is not configured or Groq is unavailable, and GEMINI_API_KEY is unavailable."
         )
 
-    attempt = 0
-    while True:
+    for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
         try:
             response = client.models.generate_content(
                 model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
@@ -185,12 +197,15 @@ def generate_content_with_retry(client, prompt):
                 raise RuntimeError(
                     f"Non-retryable Gemini error; stopping retries: {exc}"
                 ) from exc
+            if attempt >= MAX_PROVIDER_ATTEMPTS:
+                raise RuntimeError(
+                    f"Gemini generation failed after {MAX_PROVIDER_ATTEMPTS} attempts: {exc}"
+                ) from exc
 
-            attempt += 1
             delay = retry_delay(attempt - 1)
             print(
                 f"Gemini temporary failure or empty response: {exc}. "
-                f"Retrying in {delay}s (attempt {attempt}; no attempt limit).",
+                f"Retrying in {delay}s (attempt {attempt} of {MAX_PROVIDER_ATTEMPTS}).",
                 flush=True,
             )
             time.sleep(delay)
@@ -422,7 +437,7 @@ def generate_section(
         attempt += 1
         print(
             f"Generating {label} {section_number} "
-            f"(attempt {attempt}; no attempt limit)...",
+            f"(attempt {attempt} of {MAX_SECTION_ATTEMPTS})...",
             flush=True,
         )
 
@@ -430,8 +445,7 @@ def generate_section(
             response = generate_content_with_retry(client, prompt)
             narration = clean_response(response.text or "")
         except Exception as exc:
-            # API helper already retries temporary errors indefinitely.
-            # Exceptions reaching here are permanent or otherwise fatal.
+            # The API helper owns bounded provider retries. Exceptions here are fatal.
             print(
                 f"Unable to generate {label} {section_number}: "
                 f"{type(exc).__name__}: {exc}",
@@ -447,6 +461,12 @@ def generate_section(
                 flush=True,
             )
             return narration
+
+        if attempt >= MAX_SECTION_ATTEMPTS:
+            raise RuntimeError(
+                f"Could not produce a valid {label} {section_number} "
+                f"after {MAX_SECTION_ATTEMPTS} attempts: {', '.join(problems)}"
+            )
 
         delay = retry_delay(attempt - 1)
         print(

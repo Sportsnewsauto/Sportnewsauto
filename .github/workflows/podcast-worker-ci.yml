@@ -19,6 +19,8 @@ on:
     paths:
       - "tenant_worker.py"
       - "upload_spreaker.py"
+      - "generate_script.py"
+      - "generate_metadata.py"
       - "test_worker_published_episode_recovery.py"
       - "test_worker_subscription_limits.py"
       - "record_covered_story.py"
