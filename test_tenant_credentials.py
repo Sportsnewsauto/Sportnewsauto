@@ -166,7 +166,7 @@ class CredentialIsolationTests(unittest.TestCase):
             settings={"ai_model": "customer-choice", "ai_provider": "gemini", "ai_writing_instructions": "customer prompt", "publishing_mode": "automatic"},
             groq_key="customer-a-groq-key",
             gemini_key="customer-a-gemini-key",
-            verified_providers={"groq", "gemini", "openrouter", "spreaker"},
+            verified_providers={"groq", "gemini", "openrouter", "cloudflare_ai", "zai", "spreaker"},
             spreaker_token="customer-a-spreaker-token",
             show_id="show-a",
             ad_slots=[],
