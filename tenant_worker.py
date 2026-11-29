@@ -49,6 +49,7 @@ PUBLISHING_INTERVAL_OPTIONS = frozenset({2, 4, 6, 8})
 SCRIPT_FILES = [
     "fetch_news.py",
     "podcast_policy.py",
+    "ai_provider_fallback.py",
     "generate_script.py",
     "clean_script.py",
     "generate_metadata.py",
@@ -203,7 +204,7 @@ def load_credentials(db: SupabaseRest, owner_id: str) -> dict[str, str]:
     credentials: dict[str, str] = {}
     for row in rows:
         provider = row.get("provider")
-        if provider in {"spreaker", "groq", "gemini"}:
+        if provider in {"spreaker", "groq", "gemini", "openrouter"}:
             credentials[provider] = decrypt_record(row)
     return credentials
 
@@ -559,6 +560,7 @@ PLATFORM_SECRET_ENV_VARS = (
     "SPREAKER_SHOW_ID",
     "GROQ_API_KEY",
     "GEMINI_API_KEY",
+    "OPENROUTER_API_KEY",
 )
 
 
@@ -589,6 +591,7 @@ def build_workspace_process_env(
     spreaker_token: str,
     show_id: str,
     ad_slots: list[dict[str, int]],
+    openrouter_key: str = "",
 ) -> dict[str, str]:
     """Build a subprocess environment using only this workspace's provider credentials."""
     env = dict(base_env)
@@ -598,14 +601,16 @@ def build_workspace_process_env(
     # fixed platform writing policy.
     env.pop("AI_WRITING_INSTRUCTIONS", None)
 
-    # Match the existing single-account automation for every workspace:
-    # Groq is primary; a separately verified Gemini key is the fallback.
+    # Every workspace uses the same fallback order: Groq, Gemini, then free-only OpenRouter.
+    # Only credentials verified for this workspace are passed into its subprocess.
     groq_for_run = groq_key if "groq" in verified_providers else ""
     gemini_for_run = gemini_key if "gemini" in verified_providers else ""
+    openrouter_for_run = openrouter_key if "openrouter" in verified_providers else ""
 
     env.update({
         "GROQ_API_KEY": groq_for_run,
         "GEMINI_API_KEY": gemini_for_run,
+        "OPENROUTER_API_KEY": openrouter_for_run,
         "GROQ_TEXT_MODEL": "openai/gpt-oss-120b",
         "GEMINI_TEXT_MODEL": "gemini-3.5-flash-lite",
         "PODCAST_NAME": str(settings.get("podcast_name") or "Sports News Podcast"),
@@ -644,8 +649,13 @@ def run_pipeline(
 
     groq_key = credentials.get("groq", "")
     gemini_key = credentials.get("gemini", "")
-    if not (("groq" in verified and groq_key) or ("gemini" in verified and gemini_key)):
-        raise RuntimeError("Connect and verify your own Groq or Gemini API key in API Connections before enabling automation.")
+    openrouter_key = credentials.get("openrouter", "")
+    if not (
+        ("groq" in verified and groq_key)
+        or ("gemini" in verified and gemini_key)
+        or ("openrouter" in verified and openrouter_key)
+    ):
+        raise RuntimeError("Connect and verify at least one AI provider (Groq, Google Gemini, or OpenRouter) in API Connections before enabling automation.")
 
     workspace_plan = effective_workspace_plan(workspace, now_utc())
     spreaker_token, _ = usable_spreaker_token(db, owner_id, credentials["spreaker"])
@@ -688,6 +698,7 @@ def run_pipeline(
             spreaker_token=spreaker_token,
             show_id=show_id,
             ad_slots=ad_slots,
+            openrouter_key=openrouter_key,
         )
 
         for filename in SCRIPT_FILES:
