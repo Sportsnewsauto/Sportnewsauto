@@ -25,6 +25,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from ai_provider_fallback import parse_gemini_api_keys
+
 
 ROOT = Path(__file__).resolve().parent
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
@@ -561,6 +563,7 @@ PLATFORM_SECRET_ENV_VARS = (
     "SPREAKER_SHOW_ID",
     "GROQ_API_KEY",
     "GEMINI_API_KEY",
+    "GEMINI_API_KEYS",
     "OPENROUTER_API_KEY",
     "CLOUDFLARE_WORKERS_AI_API_TOKEN",
     "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
@@ -599,6 +602,7 @@ def build_workspace_process_env(
     cloudflare_ai_token: str = "",
     cloudflare_ai_account_id: str = "",
     zai_key: str = "",
+    gemini_keys: list[str] | None = None,
 ) -> dict[str, str]:
     """Build a subprocess environment using only this workspace's provider credentials."""
     env = dict(base_env)
@@ -611,7 +615,13 @@ def build_workspace_process_env(
     # Keep the fallback order identical for every workspace. Only credentials
     # verified for this workspace are passed into its generation subprocess.
     groq_for_run = groq_key if "groq" in verified_providers else ""
-    gemini_for_run = gemini_key if "gemini" in verified_providers else ""
+    gemini_keys_for_run = (
+        list(gemini_keys or ([gemini_key] if gemini_key else []))
+        if "gemini" in verified_providers else []
+    )
+    if gemini_key and gemini_key not in gemini_keys_for_run:
+        gemini_keys_for_run.insert(0, gemini_key)
+    gemini_for_run = gemini_keys_for_run[0] if gemini_keys_for_run else ""
     openrouter_for_run = openrouter_key if "openrouter" in verified_providers else ""
     cloudflare_token_for_run = cloudflare_ai_token if "cloudflare_ai" in verified_providers else ""
     cloudflare_account_for_run = cloudflare_ai_account_id if "cloudflare_ai" in verified_providers else ""
@@ -620,6 +630,7 @@ def build_workspace_process_env(
     env.update({
         "GROQ_API_KEY": groq_for_run,
         "GEMINI_API_KEY": gemini_for_run,
+        "GEMINI_API_KEYS": json.dumps(gemini_keys_for_run),
         "OPENROUTER_API_KEY": openrouter_for_run,
         "CLOUDFLARE_WORKERS_AI_API_TOKEN": cloudflare_token_for_run,
         "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": cloudflare_account_for_run,
@@ -661,7 +672,8 @@ def run_pipeline(
         raise RuntimeError("Choose a Spreaker show in API Connections before enabling automation.")
 
     groq_key = credentials.get("groq", "")
-    gemini_key = credentials.get("gemini", "")
+    gemini_keys = parse_gemini_api_keys(credentials.get("gemini", ""))
+    gemini_key = gemini_keys[0] if gemini_keys else ""
     openrouter_key = credentials.get("openrouter", "")
     cloudflare_ai_token = ""
     cloudflare_ai_account_id = ""
@@ -677,7 +689,7 @@ def run_pipeline(
     zai_key = credentials.get("zai", "")
     has_verified_ai = (
         ("groq" in verified and groq_key)
-        or ("gemini" in verified and gemini_key)
+        or ("gemini" in verified and gemini_keys)
         or ("openrouter" in verified and openrouter_key)
         or ("cloudflare_ai" in verified and cloudflare_ai_token and cloudflare_ai_account_id)
         or ("zai" in verified and zai_key)
@@ -733,6 +745,7 @@ def run_pipeline(
             cloudflare_ai_token=cloudflare_ai_token,
             cloudflare_ai_account_id=cloudflare_ai_account_id,
             zai_key=zai_key,
+            gemini_keys=gemini_keys,
         )
 
         for filename in SCRIPT_FILES:
