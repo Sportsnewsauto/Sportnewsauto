@@ -46,7 +46,11 @@ class OpenRouterError(RuntimeError):
 
 def _status_code(exc: BaseException) -> int | None:
     response = getattr(exc, "response", None)
-    status = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
+    status = (
+        getattr(response, "status_code", None)
+        or getattr(exc, "status_code", None)
+        or getattr(exc, "code", None)
+    )
     try:
         return int(status) if status is not None else None
     except (TypeError, ValueError):
