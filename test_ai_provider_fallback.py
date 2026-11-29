@@ -128,7 +128,7 @@ class OpenRouterFallbackTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
 
-class AdditionalFreeProviderTests(unittest.TestCase):
+class AdditionalProviderFallbackTests(unittest.TestCase):
     ACCOUNT_ID = "a" * 32
 
     @patch("ai_provider_fallback.requests.post")
@@ -180,7 +180,7 @@ class AdditionalFreeProviderTests(unittest.TestCase):
 
     @patch("ai_provider_fallback.time.sleep")
     @patch("ai_provider_fallback.requests.post")
-    def test_additional_free_providers_do_not_retry_429(self, post, sleep):
+    def test_additional_providers_do_not_retry_429(self, post, sleep):
         post.return_value = fake_response(
             {"error": {"message": "rate limit"}},
             status=429,
