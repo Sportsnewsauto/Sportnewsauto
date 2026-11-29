@@ -18,7 +18,7 @@ def build_section_repair_prompt(
     if not rejected_draft or not rejected_draft.strip():
         raise ValueError("A non-empty rejected draft is required.")
 
-    details = "\\n".join(f"- {problem}" for problem in problems)
+    details = "\n".join(f"- {problem}" for problem in problems)
     mention_line = (
         ", ".join(dict.fromkeys(str(item) for item in publication_mentions if str(item).strip()))
         or "Identify and remove any publication/source names that caused the validation failure."
