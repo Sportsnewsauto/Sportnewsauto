@@ -297,6 +297,7 @@ export async function POST(request: NextRequest) {
         url: "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(cloudflareAccountId) + "/ai/models/search?search=%40cf%2Fzai-org%2Fglm-4.7-flash",
         headers: { Authorization: "Bearer " + secret },
       },
+      zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", headers: { Authorization: "Bearer " + secret } },
     };
 
     let providerResponse: Response;
