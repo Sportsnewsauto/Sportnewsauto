@@ -6,7 +6,7 @@ import { getUsableSpreakerAccessToken } from "@/lib/server/spreaker-token";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const providers = ["spreaker", "groq", "gemini"] as const;
+const providers = ["spreaker", "groq", "gemini", "openrouter"] as const;
 type Provider = typeof providers[number];
 
 function isProvider(value: unknown): value is Provider {
@@ -14,7 +14,7 @@ function isProvider(value: unknown): value is Provider {
 }
 
 function providerInfoLabel(provider: Provider): string {
-  return provider === "spreaker" ? "Spreaker" : provider === "groq" ? "Groq" : "Google Gemini";
+  return provider === "spreaker" ? "Spreaker" : provider === "groq" ? "Groq" : provider === "gemini" ? "Google Gemini" : "OpenRouter";
 }
 
 export async function GET(request: NextRequest) {
@@ -269,6 +269,7 @@ export async function POST(request: NextRequest) {
       spreaker: { url: "https://api.spreaker.com/v2/me", headers: { Authorization: `Bearer ${secret}` } },
       groq: { url: "https://api.groq.com/openai/v1/models", headers: { Authorization: `Bearer ${secret}` } },
       gemini: { url: "https://generativelanguage.googleapis.com/v1beta/models", headers: { "x-goog-api-key": secret } },
+      openrouter: { url: "https://openrouter.ai/api/v1/key", headers: { Authorization: `Bearer ${secret}` } },
     };
 
     let providerResponse: Response;
