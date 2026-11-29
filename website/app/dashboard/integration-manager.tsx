@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-type Provider = "spreaker" | "groq" | "gemini";
+type Provider = "spreaker" | "groq" | "gemini" | "openrouter";
 type Connection = { provider: Provider; status: string; masked_suffix: string; updated_at: string };
 type SpreakerShow = { show_id: string; title: string; site_url: string };
 
@@ -11,6 +11,7 @@ const providerInfo: Record<Provider, { title: string; description: string; place
   spreaker: { title: "Spreaker", description: "Connect your Spreaker account using secure OAuth, then choose the show for this workspace.", placeholder: "Optional legacy access-token fallback" },
   groq: { title: "Groq", description: "API key used for episode script and metadata generation.", placeholder: "Paste your Groq API key" },
   gemini: { title: "Google Gemini", description: "API key used for script and metadata generation or fallback.", placeholder: "Paste your Gemini API key" },
+  openrouter: { title: "OpenRouter · Free Nemotron backup", description: "Third fallback for scripts and episode metadata. Uses only free NVIDIA Nemotron open-weight models; the current free plan allows 50 requests per day. Free endpoints may log prompts for safety and product improvement, so do not send confidential or personal information.", placeholder: "Paste your OpenRouter API key (sk-or-…)" },
 };
 
 export default function IntegrationManager() {
@@ -19,7 +20,7 @@ export default function IntegrationManager() {
   const [shows, setShows] = useState<SpreakerShow[]>([]);
   const [selectedShow, setSelectedShow] = useState("");
   const [showBusy, setShowBusy] = useState(false);
-  const [secrets, setSecrets] = useState<Record<Provider, string>>({ spreaker: "", groq: "", gemini: "" });
+  const [secrets, setSecrets] = useState<Record<Provider, string>>({ spreaker: "", groq: "", gemini: "", openrouter: "" });
   const [spreakerClientId, setSpreakerClientId] = useState("");
   const [spreakerClientSecret, setSpreakerClientSecret] = useState("");
   const [spreakerAccessToken, setSpreakerAccessToken] = useState("");
@@ -211,7 +212,7 @@ export default function IntegrationManager() {
       </div>
       {connectionFor("spreaker") && <p className="integration-saved">Spreaker setup: <strong>{connectionFor("spreaker")?.status === "connected" ? "Account connected" : "App credentials saved"}</strong>{connectionFor("spreaker")?.status === "connected" && <> · Access token stored securely (•••• {connectionFor("spreaker")?.masked_suffix})</>}</p>}
     </div>
-    {(["groq", "gemini"] as const).map(provider => {
+    {(["groq", "gemini", "openrouter"] as const).map(provider => {
       const info = providerInfo[provider];
       const saved = connectionFor(provider);
       return <div className="integration-card" key={provider}>
