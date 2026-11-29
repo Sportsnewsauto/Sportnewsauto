@@ -110,6 +110,8 @@ class CredentialIsolationTests(unittest.TestCase):
             "customer-a": [
                 encrypted_row("groq", "customer-a-groq-key"),
                 encrypted_row("openrouter", "customer-a-openrouter-key"),
+                encrypted_row("cloudflare_ai", json.dumps({"api_token": "customer-a-cf-token", "account_id": "a" * 32})),
+                encrypted_row("zai", "customer-a-zai-key"),
             ],
             "customer-b": [encrypted_row("groq", "customer-b-groq-key")],
         })
@@ -125,6 +127,12 @@ class CredentialIsolationTests(unittest.TestCase):
             json.loads(a["openrouter"])["credential"],
             "customer-a-openrouter-key",
         )
+        self.assertEqual(
+            json.loads(a["cloudflare_ai"])["api_token"],
+            "customer-a-cf-token",
+        )
+        self.assertEqual(json.loads(a["cloudflare_ai"])["account_id"], "a" * 32)
+        self.assertEqual(json.loads(a["zai"])["credential"], "customer-a-zai-key")
         self.assertEqual(
             json.loads(b["groq"])["credential"],
             "customer-b-groq-key",
@@ -146,6 +154,9 @@ class CredentialIsolationTests(unittest.TestCase):
             "GROQ_API_KEY": "platform-groq-key",
             "GEMINI_API_KEY": "platform-gemini-key",
             "OPENROUTER_API_KEY": "platform-openrouter-key",
+            "CLOUDFLARE_WORKERS_AI_API_TOKEN": "platform-cloudflare-token",
+            "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "f" * 32,
+            "ZAI_API_KEY": "platform-zai-key",
             "AI_WRITING_INSTRUCTIONS": "unwanted external prompt override",
         }
         base_env = {"PATH": "/usr/bin", **platform_values}
@@ -160,11 +171,17 @@ class CredentialIsolationTests(unittest.TestCase):
             show_id="show-a",
             ad_slots=[],
             openrouter_key="customer-a-openrouter-key",
+            cloudflare_ai_token="customer-a-cloudflare-token",
+            cloudflare_ai_account_id="a" * 32,
+            zai_key="customer-a-zai-key",
         )
 
         self.assertEqual(env["GROQ_API_KEY"], "customer-a-groq-key")
         self.assertEqual(env["GEMINI_API_KEY"], "customer-a-gemini-key")
         self.assertEqual(env["OPENROUTER_API_KEY"], "customer-a-openrouter-key")
+        self.assertEqual(env["CLOUDFLARE_WORKERS_AI_API_TOKEN"], "customer-a-cloudflare-token")
+        self.assertEqual(env["CLOUDFLARE_WORKERS_AI_ACCOUNT_ID"], "a" * 32)
+        self.assertEqual(env["ZAI_API_KEY"], "customer-a-zai-key")
         self.assertEqual(env["SPREAKER_ACCESS_TOKEN"], "customer-a-spreaker-token")
         self.assertEqual(env["SPREAKER_SHOW_ID"], "show-a")
         self.assertEqual(env["GROQ_TEXT_MODEL"], "openai/gpt-oss-120b")
@@ -260,6 +277,31 @@ class CredentialIsolationTests(unittest.TestCase):
         self.assertEqual(env["GEMINI_TEXT_MODEL"], "gemini-3.5-flash-lite")
         self.assertEqual(env["SPREAKER_ACCESS_TOKEN"], "customer-spreaker-token")
         self.assertEqual(env["SPREAKER_SHOW_ID"], "show-b")
+
+    def test_unverified_cloudflare_and_zai_credentials_are_not_passed_to_pipeline(self):
+        env = tenant_worker.build_workspace_process_env(
+            {
+                "PATH": "/usr/bin",
+                "CLOUDFLARE_WORKERS_AI_API_TOKEN": "platform-cloudflare-token",
+                "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "f" * 32,
+                "ZAI_API_KEY": "platform-zai-key",
+            },
+            settings={},
+            groq_key="",
+            gemini_key="",
+            verified_providers={"spreaker"},
+            spreaker_token="customer-spreaker-token",
+            show_id="show-a",
+            ad_slots=[],
+            cloudflare_ai_token="customer-unverified-cloudflare-token",
+            cloudflare_ai_account_id="a" * 32,
+            zai_key="customer-unverified-zai-key",
+        )
+
+        self.assertEqual(env["CLOUDFLARE_WORKERS_AI_API_TOKEN"], "")
+        self.assertEqual(env["CLOUDFLARE_WORKERS_AI_ACCOUNT_ID"], "")
+        self.assertEqual(env["ZAI_API_KEY"], "")
+
 
 
 if __name__ == "__main__":
