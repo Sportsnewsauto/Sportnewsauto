@@ -276,7 +276,7 @@ export default function IntegrationManager() {
             {saved?.has_backup_key && <span className="integration-saved">Second Gemini key is saved securely</span>}
           </div>
           <p className="microcopy">For extra quota capacity, use a backup key from a different Google Cloud project. Multiple keys in the same project share its Gemini quota.</p>
-          {!saved && <p className="microcopy">Save and verify the primary Gemini key first.</p>
+          {!saved && <p className="microcopy">Save and verify the primary Gemini key first.</p>}
         </>}
         <div className="integration-actions">
           <button className="btn btn-primary" disabled={busy !== null || !secrets[provider].trim() || (provider === "cloudflare_ai" && !/^[a-f0-9]{32}$/i.test(cloudflareAccountId.trim()))} onClick={() => void save(provider)}>{busy === provider ? "Saving…" : saved ? "Replace securely" : "Save securely"}</button>
