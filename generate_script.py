@@ -267,7 +267,7 @@ def generate_content_with_retry(client, prompt):
 
     if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
-            print("Trying Cloudflare Workers AI free GLM-4.7-Flash fallback.", flush=True)
+            print("Trying Cloudflare Workers AI Gemma 4 26B A4B fallback.", flush=True)
             result = generate_cloudflare_workers_ai_content(
                 prompt,
                 cloudflare_token,
