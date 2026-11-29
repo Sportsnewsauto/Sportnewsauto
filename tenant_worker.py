@@ -25,6 +25,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from ai_provider_fallback import parse_gemini_api_keys
+
 
 ROOT = Path(__file__).resolve().parent
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
@@ -561,6 +563,7 @@ PLATFORM_SECRET_ENV_VARS = (
     "SPREAKER_SHOW_ID",
     "GROQ_API_KEY",
     "GEMINI_API_KEY",
+    "GEMINI_API_KEYS",
     "OPENROUTER_API_KEY",
     "CLOUDFLARE_WORKERS_AI_API_TOKEN",
     "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
@@ -599,6 +602,7 @@ def build_workspace_process_env(
     cloudflare_ai_token: str = "",
     cloudflare_ai_account_id: str = "",
     zai_key: str = "",
+    gemini_keys: list[str] | None = None,
 ) -> dict[str, str]:
     """Build a subprocess environment using only this workspace's provider credentials."""
     env = dict(base_env)
@@ -611,7 +615,13 @@ def build_workspace_process_env(
     # Keep the fallback order identical for every workspace. Only credentials
     # verified for this workspace are passed into its generation subprocess.
     groq_for_run = groq_key if "groq" in verified_providers else ""
-    gemini_for_run = gemini_key if "gemini" in verified_providers else ""
+    gemini_keys_for_run = (
+        list(gemini_keys or ([gemini_key] if gemini_key else []))
+        if "gemini" in verified_providers else []
+    )
+    if "gemini" in verified_providers and gemini_key and gemini_key not in gemini_keys_for_run:
+        gemini_keys_for_run.insert(0, gemini_key)
+    gemini_for_run = gemini_keys_for_run[0] if gemini_keys_for_run else ""
     openrouter_for_run = openrouter_key if "openrouter" in verified_providers else ""
     cloudflare_token_for_run = cloudflare_ai_token if "cloudflare_ai" in verified_providers else ""
     cloudflare_account_for_run = cloudflare_ai_account_id if "cloudflare_ai" in verified_providers else ""
@@ -620,6 +630,7 @@ def build_workspace_process_env(
     env.update({
         "GROQ_API_KEY": groq_for_run,
         "GEMINI_API_KEY": gemini_for_run,
+        "GEMINI_API_KEYS": json.dumps(gemini_keys_for_run),
         "OPENROUTER_API_KEY": openrouter_for_run,
         "CLOUDFLARE_WORKERS_AI_API_TOKEN": cloudflare_token_for_run,
         "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": cloudflare_account_for_run,
@@ -644,6 +655,226 @@ def build_workspace_process_env(
     return env
 
 
+def persist_generation_checkpoint(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    checkpoint: dict[str, Any],
+) -> None:
+    """Persist accepted script sections on the job before a runner is interrupted."""
+    job_payload["generation_checkpoint"] = checkpoint
+    db.patch(
+        "publishing_jobs",
+        {"id": f"eq.{job_id}", "status": "eq.processing"},
+        {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+    )
+
+
+def read_generation_checkpoint(
+    workdir: Path,
+    fallback_story: dict[str, Any],
+    minimum_characters: int,
+) -> dict[str, Any]:
+    """Read accepted script sections from the current workspace."""
+    story = fallback_story
+    story_path = workdir / "output" / "selected_story.json"
+    progress_path = workdir / "output" / "episode" / "sections_progress.json"
+
+    if story_path.exists():
+        try:
+            candidate = json.loads(story_path.read_text(encoding="utf-8"))
+            if isinstance(candidate, dict) and candidate.get("title"):
+                story = candidate
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    sections: list[str] = []
+    conclusion_completed = False
+    checkpoint_valid = False
+    if progress_path.exists():
+        try:
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(progress, dict)
+                and progress.get("headline") == story.get("title")
+                and isinstance(progress.get("sections"), list)
+            ):
+                checkpoint_valid = True
+                raw_sections = progress["sections"]
+                for section in raw_sections:
+                    if not isinstance(section, str) or not section.strip():
+                        break
+                    sections.append(section)
+                conclusion_completed = (
+                    bool(progress.get("conclusion_completed"))
+                    and len(sections) == len(raw_sections)
+                )
+                minimum_characters = int(
+                    progress.get("minimum_required_characters") or minimum_characters
+                )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            # save_progress writes the JSON file in place. Ignore a read that
+            # happens midway through a write so an older durable checkpoint
+            # is never overwritten with an empty or partial one.
+            checkpoint_valid = False
+
+    script_path = workdir / "output" / "episode" / "script.md"
+    return {
+        "story": story,
+        "sections": sections,
+        "minimum_narration_characters": minimum_characters,
+        "conclusion_completed": conclusion_completed,
+        "script_complete": bool(checkpoint_valid and script_path.exists() and conclusion_completed),
+        "checkpoint_valid": checkpoint_valid,
+    }
+
+def restore_generation_checkpoint(workdir: Path, checkpoint: dict[str, Any]) -> dict[str, Any]:
+    """Restore the same selected story and accepted sections after a worker restart."""
+    story = checkpoint.get("story")
+    sections = checkpoint.get("sections")
+    if not isinstance(story, dict) or not story.get("title") or not isinstance(sections, list):
+        raise RuntimeError("Saved generation checkpoint is incomplete and cannot be resumed.")
+
+    output_dir = workdir / "output"
+    episode_dir = output_dir / "episode"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    episode_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "selected_story.json").write_text(
+        json.dumps(story, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    narration = "\n\n".join(str(section) for section in sections)
+    progress = {
+        "headline": story.get("title", ""),
+        "completed_sections": len(sections),
+        "current_narration_characters": len(narration),
+        "minimum_required_characters": int(
+            checkpoint.get("minimum_narration_characters") or 13500
+        ),
+        "sections": sections,
+        "conclusion_completed": bool(checkpoint.get("conclusion_completed")),
+    }
+    (episode_dir / "sections_progress.json").write_text(
+        json.dumps(progress, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return story
+
+
+def run_script_with_progress_checkpoint(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    filename: str,
+    workdir: Path,
+    env: dict[str, str],
+    story: dict[str, Any],
+    minimum_characters: int,
+    timeout_seconds: int = 165 * 60,
+) -> None:
+    """Run script generation and persist accepted sections while the process is alive."""
+    command = [sys.executable, filename]
+    log_path = workdir / "script-generation.log"
+    started = time_module.monotonic()
+    last_signature = None
+
+    def sync_progress(force: bool = False) -> None:
+        nonlocal last_signature
+        checkpoint = read_generation_checkpoint(workdir, story, minimum_characters)
+        if not checkpoint.get("checkpoint_valid"):
+            print(
+                "Generation progress file is currently being updated; keeping the previous durable checkpoint.",
+                flush=True,
+            )
+            return
+        signature = (
+            checkpoint["story"].get("title"),
+            len(checkpoint["sections"]),
+            sum(len(section) for section in checkpoint["sections"]),
+            checkpoint["conclusion_completed"],
+            checkpoint["script_complete"],
+        )
+        if force or signature != last_signature:
+            persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
+            last_signature = signature
+            print(
+                f"Saved generation progress: {len(checkpoint['sections'])} accepted section(s), "
+                f"{sum(len(section) for section in checkpoint['sections'])} characters.",
+                flush=True,
+            )
+
+    sync_progress(force=True)
+    with log_path.open("w", encoding="utf-8") as log_file:
+        process = subprocess.Popen(
+            command,
+            cwd=workdir,
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            while process.poll() is None:
+                if time_module.monotonic() - started >= timeout_seconds:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                    sync_progress(force=True)
+                    raise subprocess.TimeoutExpired(command, timeout_seconds)
+                time_module.sleep(5)
+                sync_progress()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+    output = log_path.read_text(encoding="utf-8", errors="replace")
+    if output:
+        print(output[-60000:], flush=True)
+    sync_progress(force=True)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
+
+
+def queue_generation_retry(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    error: BaseException,
+) -> None:
+    """Requeue unfinished script generation without creating a failed episode row."""
+    retry_count = int(job_payload.get("generation_retry_count") or 0) + 1
+    job_payload["generation_retry_count"] = retry_count
+    job_payload["generation_in_progress"] = False
+    checkpoint = job_payload.get("generation_checkpoint") or {}
+    sections = checkpoint.get("sections") if isinstance(checkpoint, dict) else []
+    section_count = len(sections) if isinstance(sections, list) else 0
+    db.patch(
+        "publishing_jobs",
+        {"id": f"eq.{job_id}", "status": "eq.processing"},
+        {
+            "status": "queued",
+            "updated_at": iso_utc(now_utc()),
+            "last_error": (
+                "Podcast script is incomplete. Its accepted sections are saved and "
+                f"will resume automatically. Retry {retry_count}: "
+                f"{type(error).__name__}: {error}"
+            )[:2000],
+            "payload": job_payload,
+        },
+    )
+    print(
+        f"Generation remains incomplete. Job {job_id} was returned to the queue with "
+        f"{section_count} accepted section(s) saved; the next scheduled worker run "
+        "will resume the same story.",
+        flush=True,
+    )
+
+
 def run_pipeline(
     db: SupabaseRest,
     owner_id: str,
@@ -661,7 +892,8 @@ def run_pipeline(
         raise RuntimeError("Choose a Spreaker show in API Connections before enabling automation.")
 
     groq_key = credentials.get("groq", "")
-    gemini_key = credentials.get("gemini", "")
+    gemini_keys = parse_gemini_api_keys(credentials.get("gemini", ""))
+    gemini_key = gemini_keys[0] if gemini_keys else ""
     openrouter_key = credentials.get("openrouter", "")
     cloudflare_ai_token = ""
     cloudflare_ai_account_id = ""
@@ -677,7 +909,7 @@ def run_pipeline(
     zai_key = credentials.get("zai", "")
     has_verified_ai = (
         ("groq" in verified and groq_key)
-        or ("gemini" in verified and gemini_key)
+        or ("gemini" in verified and gemini_keys)
         or ("openrouter" in verified and openrouter_key)
         or ("cloudflare_ai" in verified and cloudflare_ai_token and cloudflare_ai_account_id)
         or ("zai" in verified and zai_key)
@@ -733,10 +965,143 @@ def run_pipeline(
             cloudflare_ai_token=cloudflare_ai_token,
             cloudflare_ai_account_id=cloudflare_ai_account_id,
             zai_key=zai_key,
+            gemini_keys=gemini_keys,
         )
 
+        generation_checkpoint = job_payload.get("generation_checkpoint")
+        if not isinstance(generation_checkpoint, dict):
+            generation_checkpoint = None
+
+        if generation_checkpoint:
+            checkpoint_minimum = int(
+                generation_checkpoint.get("minimum_narration_characters") or minimum_narration_characters
+            )
+            minimum_narration_characters = min(
+                maximum_narration_characters,
+                max(5000, checkpoint_minimum),
+            )
+            config["minimum_narration_characters"] = minimum_narration_characters
+            story = restore_generation_checkpoint(workdir, generation_checkpoint)
+            print(
+                f"[{owner_id}] Resuming the same selected story from "
+                f"{len(generation_checkpoint.get('sections') or [])} saved section(s).",
+                flush=True,
+            )
+        else:
+            story = None
+
         for filename in SCRIPT_FILES:
+            if filename == "fetch_news.py" and generation_checkpoint:
+                print(
+                    f"[{owner_id}] Skipping source fetch; restoring the original selected story.",
+                    flush=True,
+                )
+                continue
+
             print(f"[{owner_id}] Running {filename}", flush=True)
+
+            if filename == "generate_script.py":
+                story_path_for_script = workdir / "output" / "selected_story.json"
+                if not story_path_for_script.exists():
+                    raise RuntimeError("The selected story was not saved before script generation.")
+                if story is None:
+                    story = json.loads(story_path_for_script.read_text(encoding="utf-8"))
+                    episode_workdir = workdir / "output" / "episode"
+                    episode_workdir.mkdir(parents=True, exist_ok=True)
+                    progress_path = episode_workdir / "sections_progress.json"
+                    if not progress_path.exists():
+                        progress_path.write_text(
+                            json.dumps({
+                                "headline": story.get("title", ""),
+                                "completed_sections": 0,
+                                "current_narration_characters": 0,
+                                "minimum_required_characters": minimum_narration_characters,
+                                "sections": [],
+                                "conclusion_completed": False,
+                            }, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                    checkpoint = read_generation_checkpoint(
+                        workdir, story, minimum_narration_characters
+                    )
+                    persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
+
+                job_payload["generation_in_progress"] = True
+                persist_generation_checkpoint(
+                    db,
+                    job_id,
+                    job_payload,
+                    job_payload.get("generation_checkpoint") or read_generation_checkpoint(
+                        workdir, story, minimum_narration_characters
+                    ),
+                )
+
+                generation_error = None
+                for generation_cycle in range(1, 4):
+                    print(
+                        f"[{owner_id}] Script completion attempt {generation_cycle} of 3.",
+                        flush=True,
+                    )
+                    try:
+                        run_script_with_progress_checkpoint(
+                            db,
+                            job_id,
+                            job_payload,
+                            filename,
+                            workdir,
+                            env,
+                            story,
+                            minimum_narration_characters,
+                        )
+                        generation_error = None
+                        break
+                    except subprocess.TimeoutExpired as exc:
+                        generation_error = exc
+                        print(
+                            f"[{owner_id}] Script generation reached its execution limit. "
+                            "Its accepted sections are saved for the next worker run.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        break
+                    except subprocess.CalledProcessError as exc:
+                        generation_error = exc
+                        print(
+                            f"[{owner_id}] Script generation attempt {generation_cycle} failed; "
+                            "accepted sections remain checkpointed.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        if generation_cycle < 3:
+                            time_module.sleep(10 * generation_cycle)
+
+                if generation_error is not None:
+                    job_payload["generation_in_progress"] = True
+                    raise RuntimeError(
+                        "Script generation is still incomplete after three recovery attempts."
+                    ) from generation_error
+
+                completed_checkpoint = read_generation_checkpoint(
+                    workdir, story, minimum_narration_characters
+                )
+                if not completed_checkpoint.get("script_complete"):
+                    raise RuntimeError(
+                        "Script generator exited without a complete saved script and conclusion."
+                    )
+                completed_checkpoint["script_complete"] = True
+                job_payload["generation_checkpoint"] = completed_checkpoint
+                # Keep the text-generation recovery flag active until the
+                # metadata file is also generated successfully.
+                persist_generation_checkpoint(
+                    db, job_id, job_payload, completed_checkpoint
+                )
+                print(
+                    f"[{owner_id}] Complete script saved with "
+                    f"{len(completed_checkpoint['sections'])} accepted sections.",
+                    flush=True,
+                )
+                continue
+
             subprocess.run(
                 [sys.executable, filename],
                 cwd=workdir,
@@ -744,6 +1109,22 @@ def run_pipeline(
                 check=True,
                 timeout=165 * 60,
             )
+
+            if filename == "generate_metadata.py":
+                metadata_checkpoint_path = workdir / "output" / "episode" / "youtube_metadata.json"
+                if not metadata_checkpoint_path.exists():
+                    raise RuntimeError(
+                        "Metadata generation exited without saving the required episode metadata."
+                    )
+                job_payload["generation_in_progress"] = False
+                persist_generation_checkpoint(
+                    db,
+                    job_id,
+                    job_payload,
+                    job_payload.get("generation_checkpoint") or read_generation_checkpoint(
+                        workdir, story or {}, minimum_narration_characters
+                    ),
+                )
 
         story_path = workdir / "output" / "selected_story.json"
         metadata_path = workdir / "output" / "episode" / "youtube_metadata.json"
@@ -784,6 +1165,9 @@ def run_pipeline(
         # a recovery checkpoint on the job before saving the Episodes row.
         # If Supabase times out while writing the episode, the next worker run
         # can finish the database save without generating or publishing again.
+        job_payload.pop("generation_checkpoint", None)
+        job_payload.pop("generation_in_progress", None)
+        job_payload.pop("generation_retry_count", None)
         saved_payload = checkpoint_published_episode(db, job_id, job_payload, episode)
         job_payload.clear()
         job_payload.update(saved_payload)
@@ -1016,6 +1400,14 @@ def process_queued_jobs(db: SupabaseRest):
                     f"[{owner_id}] Spreaker checkpoint recovered after a database response error; job queued for finalization.",
                     flush=True,
                 )
+                continue
+
+            if (
+                job.get("job_type") == "generate_episode"
+                and payload.get("generation_in_progress")
+                and isinstance(payload.get("generation_checkpoint"), dict)
+            ):
+                queue_generation_retry(db, job_id, payload, exc)
                 continue
 
             mark_job(db, job_id, "failed", str(exc))

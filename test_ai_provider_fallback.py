@@ -1,6 +1,6 @@
 import json
 import unittest
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 import requests
@@ -19,6 +19,8 @@ from ai_provider_fallback import (
     RUN_DISABLED_PROVIDERS,
     disable_provider_for_run,
     provider_enabled_for_run,
+    parse_gemini_api_keys,
+    generate_gemini_content,
 )
 
 
@@ -255,6 +257,75 @@ class ProviderCircuitBreakerTests(unittest.TestCase):
         disable_provider_for_run("unknown")
         self.assertFalse(provider_enabled_for_run("openrouter"))
         self.assertFalse(provider_enabled_for_run("unknown"))
+
+
+
+class GeminiKeyParsingTests(unittest.TestCase):
+    @patch("ai_provider_fallback.time.sleep")
+    def test_rotates_to_backup_key_when_primary_hits_quota(self, sleep):
+        requested_keys = []
+
+        class FakeClient:
+            def __init__(self, api_key):
+                requested_keys.append(api_key)
+                if api_key == "primary-key":
+                    def fail_with_quota(**kwargs):
+                        error = RuntimeError("RESOURCE_EXHAUSTED")
+                        error.code = 429
+                        raise error
+                    self.models = SimpleNamespace(generate_content=fail_with_quota)
+                else:
+                    self.models = SimpleNamespace(
+                        generate_content=lambda **kwargs: SimpleNamespace(text="Backup response")
+                    )
+
+        fake_google = ModuleType("google")
+        fake_genai = ModuleType("google.genai")
+        fake_types = ModuleType("google.genai.types")
+        fake_types.GenerateContentConfig = lambda **kwargs: kwargs
+        fake_genai.Client = FakeClient
+        fake_genai.types = fake_types
+        fake_google.genai = fake_genai
+
+        with patch.dict("sys.modules", {
+            "google": fake_google,
+            "google.genai": fake_genai,
+            "google.genai.types": fake_types,
+        }):
+            result = generate_gemini_content(
+                "Write a test.",
+                ["primary-key", "backup-key"],
+                model="gemini-test-model",
+                max_attempts_per_key=2,
+            )
+
+        self.assertEqual(requested_keys, ["primary-key", "backup-key"])
+        self.assertEqual(result.text, "Backup response")
+        self.assertEqual(result.key_number, 2)
+        sleep.assert_not_called()
+
+    def test_reads_legacy_single_key(self):
+        self.assertEqual(parse_gemini_api_keys("primary-key-123"), ["primary-key-123"])
+
+    def test_reads_primary_and_backup_key_bundle(self):
+        self.assertEqual(
+            parse_gemini_api_keys(serialized_keys='{"api_keys":["primary-key-123","backup-key-456"]}'),
+            ["primary-key-123", "backup-key-456"],
+        )
+
+    def test_reads_json_list_and_deduplicates_keys(self):
+        self.assertEqual(
+            parse_gemini_api_keys(
+                serialized_keys='["backup-key-456","primary-key-123","backup-key-456"]'
+            ),
+            ["backup-key-456", "primary-key-123"],
+        )
+
+    def test_ignores_blank_and_non_string_key_values(self):
+        self.assertEqual(
+            parse_gemini_api_keys(serialized_keys='{"api_keys":["","primary-key-123",7,null]}'),
+            ["primary-key-123"],
+        )
 
 
 if __name__ == "__main__":

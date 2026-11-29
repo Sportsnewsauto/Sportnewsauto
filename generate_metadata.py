@@ -16,6 +16,8 @@ from ai_provider_fallback import (
     is_provider_quota_error,
     disable_provider_for_run,
     provider_enabled_for_run,
+    parse_gemini_api_keys,
+    generate_gemini_content,
 )
 
 from google import genai
@@ -120,7 +122,10 @@ def is_permanent_error(exc):
 def generate_metadata(client, prompt, publication_terms=None):
     """Generate metadata with bounded Groq -> Gemini -> OpenRouter -> Cloudflare -> Z.AI fallback."""
     groq_key = os.getenv("GROQ_API_KEY")
-    gemini_key = os.getenv("GEMINI_API_KEY")
+    gemini_keys = parse_gemini_api_keys(
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEYS"),
+    )
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
@@ -129,7 +134,7 @@ def generate_metadata(client, prompt, publication_terms=None):
     required_fields = ("title", "description", "tags")
     provider_configuration = (
         ("groq", "Groq", bool(groq_key)),
-        ("gemini", "Gemini", bool(gemini_key and client is not None)),
+        ("gemini", "Gemini", bool(gemini_keys)),
         ("openrouter", "OpenRouter", bool(openrouter_key)),
         ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
         ("zai", "Z.AI", bool(zai_key)),
@@ -225,73 +230,39 @@ def generate_metadata(client, prompt, publication_terms=None):
                 )
                 time.sleep(delay)
 
-    if client is not None and gemini_key and provider_enabled_for_run("gemini"):
-        print("Falling back to Gemini for episode metadata.", flush=True)
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            try:
-                print(
-                    f"Gemini metadata attempt {attempt} of {MAX_ATTEMPTS}...",
-                    flush=True,
-                )
-                response = client.models.generate_content(
-                    model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        temperature=0.4,
-                        max_output_tokens=2500,
-                        response_mime_type="application/json",
-                    ),
-                )
-                if not response.text:
-                    raise ValueError("Gemini returned an empty metadata response.")
-                metadata = json.loads(response.text)
-                if not isinstance(metadata, dict):
-                    raise ValueError("Gemini returned JSON that is not an object.")
-                missing = [field for field in required_fields if field not in metadata]
-                if missing:
-                    raise ValueError("Gemini metadata is missing required fields.")
-                validate_metadata_candidate(metadata, publication_terms)
-                print("Gemini metadata response received successfully.", flush=True)
-                return metadata
-            except Exception as exc:
-                last_provider_error = exc
-                if is_provider_quota_error(exc):
-                    disable_provider_for_run("gemini")
-                    print(
-                        f"Gemini metadata rate/quota limit detected ({type(exc).__name__}); "
-                        "switching immediately to OpenRouter.",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    break
-                if is_permanent_error(exc):
-                    disable_provider_for_run("gemini")
-                    print(
-                        "Gemini returned a permanent error; moving to the next configured AI provider.",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    break
-                retryable = is_retryable_error(exc) or isinstance(
-                    exc, (json.JSONDecodeError, ValueError, KeyError)
-                )
-                if not retryable or attempt >= MAX_ATTEMPTS:
-                    disable_provider_for_run("gemini")
-                    print(
-                        f"Gemini metadata unavailable ({type(exc).__name__}); "
-                        "moving to the next configured AI provider.",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    break
-                delay = min(60, attempt * 10)
-                print(
-                    f"Gemini metadata temporary failure (attempt {attempt}/{MAX_ATTEMPTS}); "
-                    f"retrying in {delay}s.",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                time.sleep(delay)
+    if gemini_keys and provider_enabled_for_run("gemini"):
+        print(f"Trying Gemini metadata with {len(gemini_keys)} saved key(s).", flush=True)
+        try:
+            response = generate_gemini_content(
+                prompt,
+                gemini_keys,
+                model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
+                temperature=0.4,
+                max_output_tokens=2500,
+                response_mime_type="application/json",
+                max_attempts_per_key=2,
+            )
+            metadata = json.loads(response.text)
+            if not isinstance(metadata, dict):
+                raise ValueError("Gemini metadata response is not a JSON object.")
+            missing = [field for field in required_fields if field not in metadata]
+            if missing:
+                raise ValueError("Gemini metadata is missing required fields.")
+            validate_metadata_candidate(metadata, publication_terms)
+            print(
+                f"Gemini metadata generated successfully using backup key slot {response.key_number}.",
+                flush=True,
+            )
+            return metadata
+        except Exception as exc:
+            last_provider_error = exc
+            disable_provider_for_run("gemini")
+            print(
+                f"Gemini metadata unavailable after trying its saved key(s) ({type(exc).__name__}); "
+                "moving to OpenRouter.",
+                file=sys.stderr,
+                flush=True,
+            )
 
     if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
@@ -363,7 +334,10 @@ def generate_metadata(client, prompt, publication_terms=None):
 
 
 def main():
-    api_key = os.getenv("GEMINI_API_KEY")
+    gemini_keys = parse_gemini_api_keys(
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEYS"),
+    )
     groq_api_key = os.getenv("GROQ_API_KEY")
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
@@ -371,7 +345,7 @@ def main():
     zai_key = os.getenv("ZAI_API_KEY")
 
     if not (
-        api_key or groq_api_key or openrouter_api_key
+        gemini_keys or groq_api_key or openrouter_api_key
         or (cloudflare_token and cloudflare_account_id) or zai_key
     ):
         raise RuntimeError(
@@ -483,7 +457,7 @@ Return valid JSON only in this exact structure:
         exist_ok=True,
     )
 
-    client = genai.Client(api_key=api_key) if api_key else None
+    client = None  # Gemini clients are created per key by the shared rotation helper.
 
     print(
         "Generating YouTube title, description, and tags...",

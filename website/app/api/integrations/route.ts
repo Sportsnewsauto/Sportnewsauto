@@ -13,6 +13,31 @@ function isProvider(value: unknown): value is Provider {
   return typeof value === "string" && providers.includes(value as Provider);
 }
 
+function parseGeminiKeys(value: string): string[] {
+  const candidate = value.trim();
+  if (!candidate) return [];
+  try {
+    const parsed: unknown = JSON.parse(candidate);
+    let values: unknown[] = [candidate];
+    if (Array.isArray(parsed)) {
+      values = parsed;
+    } else if (parsed && typeof parsed === "object" && "api_keys" in parsed) {
+      const savedKeys = (parsed as { api_keys?: unknown }).api_keys;
+      if (Array.isArray(savedKeys)) values = savedKeys;
+    }
+
+    const keys: string[] = [];
+    for (const item of values) {
+      if (typeof item !== "string") continue;
+      const key = item.trim();
+      if (key && !keys.includes(key)) keys.push(key);
+    }
+    return keys;
+  } catch {
+    return [candidate];
+  }
+}
+
 function providerInfoLabel(provider: Provider): string {
   if (provider === "spreaker") return "Spreaker";
   if (provider === "groq") return "Groq";
@@ -94,7 +119,24 @@ export async function GET(request: NextRequest) {
     .select("provider,status,masked_suffix,updated_at")
     .eq("owner_id", user.id);
   if (error) return NextResponse.json({ error: "Integration storage is not ready. Apply Supabase migration 0002 first." }, { status: 503 });
-  return NextResponse.json({ connections: data ?? [] }, { headers: { "Cache-Control": "no-store" } });
+  let hasGeminiBackup = false;
+  const { data: geminiStored } = await supabase.rpc("get_integration_credential", {
+    p_provider: "gemini",
+  });
+  const geminiRow = Array.isArray(geminiStored) ? geminiStored[0] : geminiStored;
+  if (geminiRow) {
+    try {
+      hasGeminiBackup = parseGeminiKeys(decryptCredential(geminiRow)).length > 1;
+    } catch {
+      hasGeminiBackup = false;
+    }
+  }
+  const connections = (data ?? []).map(connection =>
+    connection.provider === "gemini"
+      ? { ...connection, has_backup_key: hasGeminiBackup }
+      : connection
+  );
+  return NextResponse.json({ connections }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: NextRequest) {
@@ -109,7 +151,17 @@ export async function POST(request: NextRequest) {
 
   let body: unknown;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid request body." }, { status: 400 }); }
-  const input = body as { provider?: unknown; secret?: unknown; action?: unknown; clientId?: unknown; clientSecret?: unknown; accessToken?: unknown; showId?: unknown; accountId?: unknown };
+  const input = body as {
+    provider?: unknown;
+    secret?: unknown;
+    action?: unknown;
+    backupSecret?: unknown;
+    clientId?: unknown;
+    clientSecret?: unknown;
+    accessToken?: unknown;
+    showId?: unknown;
+    accountId?: unknown;
+  };
   if (!isProvider(input?.provider)) {
     return NextResponse.json({ error: "Choose a valid provider." }, { status: 400 });
   }
@@ -255,6 +307,87 @@ export async function POST(request: NextRequest) {
     }, { status: 201, headers: { "Cache-Control": "no-store" } });
   }
 
+  if (input.provider === "gemini" && input.action === "add-backup") {
+    const backupSecret = typeof input.backupSecret === "string" ? input.backupSecret.trim() : "";
+    if (backupSecret.length < 10 || backupSecret.length > 8192 || /[\r\n]/.test(backupSecret)) {
+      return NextResponse.json({ error: "Enter a valid second Gemini API key." }, { status: 400 });
+    }
+
+    const { data: stored, error: readError } = await supabase.rpc("get_integration_credential", {
+      p_provider: "gemini",
+    });
+    if (readError) {
+      return NextResponse.json({ error: "Could not read the saved Gemini credential." }, { status: 503 });
+    }
+    const row = Array.isArray(stored) ? stored[0] : stored;
+    if (!row) {
+      return NextResponse.json({ error: "Save and verify your primary Gemini API key first." }, { status: 404 });
+    }
+
+    let keys: string[];
+    try {
+      keys = parseGeminiKeys(decryptCredential(row));
+    } catch {
+      return NextResponse.json({ error: "Could not decrypt the saved Gemini credential." }, { status: 503 });
+    }
+    if (!keys.length) {
+      return NextResponse.json({ error: "Save a valid primary Gemini API key first." }, { status: 422 });
+    }
+    if (keys[0] === backupSecret) {
+      return NextResponse.json({ error: "The backup key must be different from the primary key." }, { status: 400 });
+    }
+
+    let verification: Response;
+    try {
+      verification = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+        method: "GET",
+        headers: { "x-goog-api-key": backupSecret },
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      return NextResponse.json({ error: "Could not reach Google to verify the backup Gemini key. Try again." }, { status: 502 });
+    }
+    if (!verification.ok) {
+      return NextResponse.json({
+        error: `Google Gemini rejected the backup key (HTTP ${verification.status}). The existing primary and backup keys were left unchanged.`,
+      }, { status: 422 });
+    }
+
+    let encrypted;
+    try {
+      encrypted = encryptCredential(JSON.stringify({ api_keys: [keys[0], backupSecret] }));
+    } catch {
+      return NextResponse.json({ error: "Could not encrypt the backup Gemini key." }, { status: 503 });
+    }
+    const { error: saveError } = await supabase.rpc("save_integration_credential", {
+      p_provider: "gemini",
+      p_ciphertext: encrypted.ciphertext,
+      p_iv: encrypted.iv,
+      p_auth_tag: encrypted.auth_tag,
+      p_key_version: encrypted.key_version,
+    });
+    if (saveError) {
+      return NextResponse.json({ error: "Could not securely save the Gemini backup key." }, { status: 503 });
+    }
+
+    const { error: statusError } = await supabase.from("integration_connections").upsert({
+      owner_id: user.id,
+      provider: "gemini",
+      status: "connected",
+      masked_suffix: keys[0].slice(-4),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "owner_id,provider" });
+    if (statusError) {
+      return NextResponse.json({ error: "The backup key was encrypted, but its connection status could not be updated." }, { status: 503 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: "Your second Gemini key was verified and encrypted. Podcasti will try it when the primary Gemini key reaches quota or is rejected.",
+    }, { status: 201, headers: { "Cache-Control": "no-store" } });
+  }
+
   if (input.action === "verify") {
     const { data: stored, error: readError } = await supabase.rpc("get_integration_credential", {
       p_provider: input.provider,
@@ -264,12 +397,19 @@ export async function POST(request: NextRequest) {
     if (!row) return NextResponse.json({ error: "Save a credential for this provider first." }, { status: 404 });
 
     let secret: string;
+    let geminiKeys: string[] = [];
     let cloudflareAccountId = "";
     try {
       const decrypted = input.provider === "spreaker"
         ? await getUsableSpreakerAccessToken(supabase)
         : decryptCredential(row);
-      if (input.provider === "cloudflare_ai") {
+      if (input.provider === "gemini") {
+        geminiKeys = parseGeminiKeys(decrypted);
+        if (!geminiKeys.length) {
+          return NextResponse.json({ error: "No Gemini API key is saved. Save the key again." }, { status: 422 });
+        }
+        secret = geminiKeys[0];
+      } else if (input.provider === "cloudflare_ai") {
         const bundle = JSON.parse(decrypted);
         if (
           !bundle || typeof bundle.api_token !== "string" ||
@@ -300,9 +440,22 @@ export async function POST(request: NextRequest) {
       zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", headers: { Authorization: "Bearer " + secret } },
     };
 
-    let providerResponse: Response;
+    let providerResponse: Response | null = null;
+    let validGeminiKeys = 0;
     try {
-      if (input.provider === "zai") {
+      if (input.provider === "gemini") {
+        for (const geminiKey of geminiKeys) {
+          const candidate = await fetch(endpoints.gemini.url, {
+            method: "GET",
+            headers: { "x-goog-api-key": geminiKey },
+            cache: "no-store",
+            signal: AbortSignal.timeout(8000),
+          });
+          if (candidate.ok) validGeminiKeys += 1;
+          if (!providerResponse || candidate.ok) providerResponse = candidate;
+          if (candidate.ok) continue;
+        }
+      } else if (input.provider === "zai") {
         // Z.AI's public API reference documents Chat Completions but not a
         // credential-inspection endpoint. Verify against the fixed free model
         // with a one-token request instead of relying on an undocumented route.
@@ -333,17 +486,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Could not reach the provider right now. Try verification again." }, { status: 502 });
     }
 
-    const nextStatus = providerResponse.ok ? "connected" : "invalid";
+    if (!providerResponse) {
+      return NextResponse.json({ error: "The provider did not return a verification response." }, { status: 502 });
+    }
+    const nextStatus = (input.provider === "gemini" ? validGeminiKeys > 0 : providerResponse.ok) ? "connected" : "invalid";
     const { error: statusError } = await supabase.from("integration_connections").update({
       status: nextStatus,
       updated_at: new Date().toISOString(),
     }).eq("owner_id", user.id).eq("provider", input.provider);
     if (statusError) return NextResponse.json({ error: "Provider replied, but the connection status could not be updated." }, { status: 503 });
 
-    if (!providerResponse.ok) {
+    if (input.provider === "gemini" && validGeminiKeys === 0) {
+      return NextResponse.json({ error: `${providerInfoLabel(input.provider)} rejected all saved keys (HTTP ${providerResponse.status}). Check the keys and save them again.` }, { status: 422 });
+    }
+    if (input.provider !== "gemini" && !providerResponse.ok) {
       return NextResponse.json({ error: `${providerInfoLabel(input.provider)} rejected this credential (HTTP ${providerResponse.status}). Check the key and save it again.` }, { status: 422 });
     }
-    return NextResponse.json({ success: true, message: `${providerInfoLabel(input.provider)} connection verified.` }, { headers: { "Cache-Control": "no-store" } });
+    const message = input.provider === "gemini"
+      ? `Google Gemini connection verified: ${validGeminiKeys} of ${geminiKeys.length} saved keys are valid.`
+      : `${providerInfoLabel(input.provider)} connection verified.`;
+    return NextResponse.json({ success: true, message }, { headers: { "Cache-Control": "no-store" } });
   }
 
   if (typeof input.secret !== "string") {
@@ -355,6 +517,25 @@ export async function POST(request: NextRequest) {
   }
 
   let credentialToEncrypt = secret;
+  if (input.provider === "gemini") {
+    // Replacing the primary key should not silently discard an already saved
+    // backup key. Keep it only when it differs from the new primary.
+    const { data: currentGemini } = await supabase.rpc("get_integration_credential", {
+      p_provider: "gemini",
+    });
+    const currentRow = Array.isArray(currentGemini) ? currentGemini[0] : currentGemini;
+    if (currentRow) {
+      try {
+        const existingKeys = parseGeminiKeys(decryptCredential(currentRow));
+        const existingBackup = existingKeys.find(key => key !== secret);
+        if (existingBackup) {
+          credentialToEncrypt = JSON.stringify({ api_keys: [secret, existingBackup] });
+        }
+      } catch {
+        // Preserve normal primary-key replacement when the old record cannot be read.
+      }
+    }
+  }
   if (input.provider === "cloudflare_ai") {
     const accountId = typeof input.accountId === "string" ? input.accountId.trim() : "";
     if (!/^[a-f0-9]{32}$/i.test(accountId)) {
