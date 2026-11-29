@@ -655,6 +655,211 @@ def build_workspace_process_env(
     return env
 
 
+def persist_generation_checkpoint(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    checkpoint: dict[str, Any],
+) -> None:
+    """Persist accepted script sections on the job before a runner is interrupted."""
+    job_payload["generation_checkpoint"] = checkpoint
+    db.patch(
+        "publishing_jobs",
+        {"id": f"eq.{job_id}", "status": "eq.processing"},
+        {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+    )
+
+
+def read_generation_checkpoint(
+    workdir: Path,
+    fallback_story: dict[str, Any],
+    minimum_characters: int,
+) -> dict[str, Any]:
+    """Read accepted script sections from the current workspace."""
+    story = fallback_story
+    story_path = workdir / "output" / "selected_story.json"
+    progress_path = workdir / "output" / "episode" / "sections_progress.json"
+
+    if story_path.exists():
+        try:
+            candidate = json.loads(story_path.read_text(encoding="utf-8"))
+            if isinstance(candidate, dict) and candidate.get("title"):
+                story = candidate
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    sections: list[str] = []
+    conclusion_completed = False
+    if progress_path.exists():
+        try:
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(progress, dict)
+                and progress.get("headline") == story.get("title")
+                and isinstance(progress.get("sections"), list)
+            ):
+                sections = [
+                    section for section in progress["sections"]
+                    if isinstance(section, str) and section.strip()
+                ]
+                conclusion_completed = bool(progress.get("conclusion_completed"))
+                minimum_characters = int(
+                    progress.get("minimum_required_characters") or minimum_characters
+                )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            pass
+
+    script_path = workdir / "output" / "episode" / "script.md"
+    return {
+        "story": story,
+        "sections": sections,
+        "minimum_narration_characters": minimum_characters,
+        "conclusion_completed": conclusion_completed,
+        "script_complete": bool(script_path.exists() and conclusion_completed),
+    }
+
+
+def restore_generation_checkpoint(workdir: Path, checkpoint: dict[str, Any]) -> dict[str, Any]:
+    """Restore the same selected story and accepted sections after a worker restart."""
+    story = checkpoint.get("story")
+    sections = checkpoint.get("sections")
+    if not isinstance(story, dict) or not story.get("title") or not isinstance(sections, list):
+        raise RuntimeError("Saved generation checkpoint is incomplete and cannot be resumed.")
+
+    output_dir = workdir / "output"
+    episode_dir = output_dir / "episode"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    episode_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "selected_story.json").write_text(
+        json.dumps(story, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    narration = "\n\n".join(str(section) for section in sections)
+    progress = {
+        "headline": story.get("title", ""),
+        "completed_sections": len(sections),
+        "current_narration_characters": len(narration),
+        "minimum_required_characters": int(
+            checkpoint.get("minimum_narration_characters") or 13500
+        ),
+        "sections": sections,
+        "conclusion_completed": bool(checkpoint.get("conclusion_completed")),
+    }
+    (episode_dir / "sections_progress.json").write_text(
+        json.dumps(progress, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return story
+
+
+def run_script_with_progress_checkpoint(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    filename: str,
+    workdir: Path,
+    env: dict[str, str],
+    story: dict[str, Any],
+    minimum_characters: int,
+    timeout_seconds: int = 165 * 60,
+) -> None:
+    """Run script generation and persist accepted sections while the process is alive."""
+    command = [sys.executable, filename]
+    log_path = workdir / "script-generation.log"
+    started = time_module.monotonic()
+    last_signature = None
+
+    def sync_progress(force: bool = False) -> None:
+        nonlocal last_signature
+        checkpoint = read_generation_checkpoint(workdir, story, minimum_characters)
+        signature = (
+            checkpoint["story"].get("title"),
+            len(checkpoint["sections"]),
+            sum(len(section) for section in checkpoint["sections"]),
+            checkpoint["conclusion_completed"],
+            checkpoint["script_complete"],
+        )
+        if force or signature != last_signature:
+            persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
+            last_signature = signature
+            print(
+                f"Saved generation progress: {len(checkpoint['sections'])} accepted section(s), "
+                f"{sum(len(section) for section in checkpoint['sections'])} characters.",
+                flush=True,
+            )
+
+    sync_progress(force=True)
+    with log_path.open("w", encoding="utf-8") as log_file:
+        process = subprocess.Popen(
+            command,
+            cwd=workdir,
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            while process.poll() is None:
+                if time_module.monotonic() - started >= timeout_seconds:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                    sync_progress(force=True)
+                    raise subprocess.TimeoutExpired(command, timeout_seconds)
+                time_module.sleep(5)
+                sync_progress()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+    output = log_path.read_text(encoding="utf-8", errors="replace")
+    if output:
+        print(output[-60000:], flush=True)
+    sync_progress(force=True)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
+
+
+def queue_generation_retry(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    error: BaseException,
+) -> None:
+    """Requeue unfinished script generation without creating a failed episode row."""
+    retry_count = int(job_payload.get("generation_retry_count") or 0) + 1
+    job_payload["generation_retry_count"] = retry_count
+    job_payload["generation_in_progress"] = False
+    checkpoint = job_payload.get("generation_checkpoint") or {}
+    sections = checkpoint.get("sections") if isinstance(checkpoint, dict) else []
+    section_count = len(sections) if isinstance(sections, list) else 0
+    db.patch(
+        "publishing_jobs",
+        {"id": f"eq.{job_id}", "status": "eq.processing"},
+        {
+            "status": "queued",
+            "updated_at": iso_utc(now_utc()),
+            "last_error": (
+                "Podcast script is incomplete. Its accepted sections are saved and "
+                f"will resume automatically. Retry {retry_count}: "
+                f"{type(error).__name__}: {error}"
+            )[:2000],
+            "payload": job_payload,
+        },
+    )
+    print(
+        f"Generation remains incomplete. Job {job_id} was returned to the queue with "
+        f"{section_count} accepted section(s) saved; the next scheduled worker run "
+        "will resume the same story.",
+        flush=True,
+    )
+
+
 def run_pipeline(
     db: SupabaseRest,
     owner_id: str,
