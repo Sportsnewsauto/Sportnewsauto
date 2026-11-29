@@ -297,17 +297,37 @@ export async function POST(request: NextRequest) {
         url: "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(cloudflareAccountId) + "/ai/models/search?search=%40cf%2Fzai-org%2Fglm-4.7-flash",
         headers: { Authorization: "Bearer " + secret },
       },
-      zai: { url: "https://api.z.ai/api/paas/v4/models", headers: { Authorization: "Bearer " + secret } },
     };
 
     let providerResponse: Response;
     try {
-      providerResponse = await fetch(endpoints[input.provider].url, {
-        method: "GET",
-        headers: endpoints[input.provider].headers,
-        cache: "no-store",
-        signal: AbortSignal.timeout(8000),
-      });
+      if (input.provider === "zai") {
+        // Z.AI's public API reference documents Chat Completions but not a
+        // credential-inspection endpoint. Verify against the fixed free model
+        // with a one-token request instead of relying on an undocumented route.
+        providerResponse = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + secret,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "glm-4.7-flash",
+            messages: [{ role: "user", content: "Reply OK." }],
+            max_tokens: 1,
+            stream: false,
+          }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
+        });
+      } else {
+        providerResponse = await fetch(endpoints[input.provider].url, {
+          method: "GET",
+          headers: endpoints[input.provider].headers,
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000),
+        });
+      }
     } catch {
       return NextResponse.json({ error: "Could not reach the provider right now. Try verification again." }, { status: 502 });
     }
