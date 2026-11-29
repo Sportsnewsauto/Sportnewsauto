@@ -21,6 +21,8 @@ from ai_provider_fallback import (
     is_provider_quota_error,
     disable_provider_for_run,
     provider_enabled_for_run,
+    parse_gemini_api_keys,
+    generate_gemini_content,
 )
 
 
@@ -122,7 +124,10 @@ def retry_delay(attempt):
 def generate_content_with_retry(client, prompt):
     """Use Groq, Gemini, OpenRouter, Cloudflare Workers AI, then Z.AI."""
     groq_key = os.getenv("GROQ_API_KEY")
-    gemini_key = os.getenv("GEMINI_API_KEY")
+    gemini_keys = parse_gemini_api_keys(
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEYS"),
+    )
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
@@ -130,7 +135,7 @@ def generate_content_with_retry(client, prompt):
     last_provider_error = None
     provider_configuration = (
         ("groq", "Groq", bool(groq_key)),
-        ("gemini", "Gemini", bool(gemini_key and client is not None)),
+        ("gemini", "Gemini", bool(gemini_keys)),
         ("openrouter", "OpenRouter", bool(openrouter_key)),
         ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
         ("zai", "Z.AI", bool(zai_key)),
@@ -212,64 +217,30 @@ def generate_content_with_retry(client, prompt):
                 )
                 time.sleep(delay)
 
-    if client is not None and gemini_key and provider_enabled_for_run("gemini"):
-        print("Trying Gemini after the Groq attempt.", flush=True)
-        for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
-            try:
-                response = client.models.generate_content(
-                    model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        temperature=0.55,
-                        max_output_tokens=3500,
-                    ),
-                )
-                if not getattr(response, "text", None) or not response.text.strip():
-                    raise RuntimeError("Gemini returned an empty response.")
-                print("Gemini generation succeeded.", flush=True)
-                return SimpleNamespace(text=response.text, provider="gemini")
-            except Exception as exc:
-                last_provider_error = exc
-                if is_provider_quota_error(exc):
-                    disable_provider_for_run("gemini")
-                    print(
-                        f"Gemini rate/quota limit detected ({type(exc).__name__}); "
-                        "switching immediately to OpenRouter.",
-                        flush=True,
-                    )
-                    break
-                if is_permanent_api_error(exc):
-                    disable_provider_for_run("gemini")
-                    print(
-                        f"Gemini returned a permanent error ({type(exc).__name__}); "
-                        "moving to the next configured AI provider.",
-                        flush=True,
-                    )
-                    break
-                if not is_retryable_api_error(exc) and not isinstance(exc, RuntimeError):
-                    disable_provider_for_run("gemini")
-                    print(
-                        f"Gemini could not complete this request ({type(exc).__name__}); "
-                        "moving to the next configured AI provider.",
-                        flush=True,
-                    )
-                    break
-                if attempt >= MAX_PROVIDER_ATTEMPTS:
-                    disable_provider_for_run("gemini")
-                    print(
-                        f"Gemini remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts; "
-                        "moving to the next configured AI provider.",
-                        flush=True,
-                    )
-                    break
-
-                delay = retry_delay(attempt - 1)
-                print(
-                    f"Gemini temporary failure (attempt {attempt}/{MAX_PROVIDER_ATTEMPTS}); "
-                    f"retrying in {delay}s.",
-                    flush=True,
-                )
-                time.sleep(delay)
+    if gemini_keys and provider_enabled_for_run("gemini"):
+        print(f"Trying Gemini with {len(gemini_keys)} saved key(s).", flush=True)
+        try:
+            response = generate_gemini_content(
+                prompt,
+                gemini_keys,
+                model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
+                temperature=0.55,
+                max_output_tokens=3500,
+                max_attempts_per_key=2,
+            )
+            print(
+                f"Gemini generation succeeded using backup key slot {response.key_number}.",
+                flush=True,
+            )
+            return SimpleNamespace(text=response.text, provider="gemini")
+        except Exception as exc:
+            last_provider_error = exc
+            disable_provider_for_run("gemini")
+            print(
+                f"Gemini unavailable after trying its saved key(s) ({type(exc).__name__}); "
+                "moving to OpenRouter.",
+                flush=True,
+            )
 
     if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
@@ -633,7 +604,7 @@ def generate_section(
             flush=True,
         )
 
-def save_progress(path, story, sections):
+def save_progress(path, story, sections, conclusion_completed=False):
     narration = "\n\n".join(sections).strip()
 
     with path.open("w", encoding="utf-8") as file:
@@ -644,6 +615,7 @@ def save_progress(path, story, sections):
                 "current_narration_characters": len(narration),
                 "minimum_required_characters": MINIMUM_TOTAL_CHARACTERS,
                 "sections": sections,
+                "conclusion_completed": bool(conclusion_completed),
             },
             file,
             ensure_ascii=False,
@@ -706,7 +678,10 @@ def save_final_files(story, sections, minimum_total):
 
 
 def main():
-    api_key = os.getenv("GEMINI_API_KEY")
+    gemini_keys = parse_gemini_api_keys(
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEYS"),
+    )
     groq_api_key = os.getenv("GROQ_API_KEY")
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
@@ -714,7 +689,7 @@ def main():
     zai_key = os.getenv("ZAI_API_KEY")
 
     if not (
-        api_key or groq_api_key or openrouter_api_key
+        gemini_keys or groq_api_key or openrouter_api_key
         or (cloudflare_token and cloudflare_account_id) or zai_key
     ):
         raise RuntimeError(
@@ -747,11 +722,46 @@ def main():
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    client = genai.Client(api_key=api_key) if api_key else None
+    client = None  # Gemini clients are created per key by the shared rotation helper.
 
-    completed = []
-    previous_summary = ""
     progress_file = OUTPUT_DIR / "sections_progress.json"
+    completed = []
+    conclusion_completed = False
+    if progress_file.exists():
+        try:
+            saved_progress = read_json(progress_file)
+            if (
+                isinstance(saved_progress, dict)
+                and saved_progress.get("headline") == story.get("title")
+                and isinstance(saved_progress.get("sections"), list)
+            ):
+                for saved_section in saved_progress["sections"]:
+                    if not isinstance(saved_section, str) or validate_narration(
+                        saved_section, publication_terms
+                    ):
+                        print(
+                            "Discarding an invalid saved section checkpoint and regenerating from that section.",
+                            flush=True,
+                        )
+                        break
+                    completed.append(saved_section)
+                conclusion_completed = (
+                    bool(saved_progress.get("conclusion_completed"))
+                    and len(completed) == len(saved_progress["sections"])
+                )
+                print(
+                    f"Restored {len(completed)} validated section(s) from the previous generation attempt.",
+                    flush=True,
+                )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            print(
+                f"Saved section checkpoint could not be read ({type(exc).__name__}); starting with an empty script.",
+                flush=True,
+            )
+
+    previous_summary = "\n".join(
+        section[:1500] for section in completed[-3:]
+    )[-3000:]
 
     print("=" * 55, flush=True)
     print("PODCAST SCRIPT GENERATOR", flush=True)
@@ -802,21 +812,23 @@ def main():
         flush=True,
     )
 
-    conclusion_number = len(completed) + 1
-    current_total = len("\n\n".join(completed))
+    if not conclusion_completed:
+        conclusion_number = len(completed) + 1
+        current_total = len("\n\n".join(completed))
 
-    conclusion = generate_section(
-        client=client,
-        story=story,
-        section_number=conclusion_number,
-        previous_summary=previous_summary,
-        current_total=current_total,
-        is_conclusion=True,
-        publication_terms=publication_terms,
-    )
+        conclusion = generate_section(
+            client=client,
+            story=story,
+            section_number=conclusion_number,
+            previous_summary=previous_summary,
+            current_total=current_total,
+            is_conclusion=True,
+            publication_terms=publication_terms,
+        )
 
-    completed.append(conclusion)
-    save_progress(progress_file, story, completed)
+        completed.append(conclusion)
+        save_progress(progress_file, story, completed, conclusion_completed=True)
+
     save_final_files(story, completed, minimum_total)
 
 
