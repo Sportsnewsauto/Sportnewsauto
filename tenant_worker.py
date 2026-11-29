@@ -320,7 +320,7 @@ def due_schedule_slot(settings: dict[str, Any], workspace: dict[str, Any], curre
 def effective_workspace_plan(workspace: dict[str, Any], current: datetime | None = None) -> str:
     """Resolve an account's paid status from trusted subscription fields."""
     plan = str(workspace.get("plan") or "free")
-    if plan == "admin":
+    if plan in {"admin", "lifetime"}:
         return "admin"
     if plan not in {"pro", "business"} or workspace.get("subscription_status") != "active":
         return "free"
