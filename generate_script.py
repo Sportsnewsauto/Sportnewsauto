@@ -13,6 +13,7 @@ from google import genai
 from google.genai import types
 
 from podcast_policy import find_publication_mentions, load_publication_terms
+from ai_provider_fallback import generate_openrouter_content
 
 
 ROOT = Path(__file__).resolve().parent
@@ -111,8 +112,12 @@ def retry_delay(attempt):
 
 
 def generate_content_with_retry(client, prompt):
-    """Generate with bounded Groq retries, then use Gemini when configured."""
+    """Use Groq first, Gemini second, and free open-weight OpenRouter models third."""
     groq_key = os.getenv("GROQ_API_KEY")
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    openrouter_key = os.getenv("OPENROUTER_API_KEY")
+    last_provider_error = None
+
     if groq_key:
         groq_model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
         for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
@@ -139,79 +144,99 @@ def generate_content_with_retry(client, prompt):
                 print(f"Groq generation succeeded using {groq_model}.", flush=True)
                 return SimpleNamespace(text=content)
             except Exception as exc:
+                last_provider_error = exc
                 if is_permanent_api_error(exc) or not is_retryable_api_error(exc):
-                    if client is not None:
-                        print(
-                            f"Groq could not complete this request ({type(exc).__name__}). "
-                            "Falling back to Gemini.",
-                            flush=True,
-                        )
-                        break
-                    raise RuntimeError(
-                        f"Groq could not complete this request and Gemini is not configured: {exc}"
-                    ) from exc
+                    print(
+                        f"Groq unavailable for this request ({type(exc).__name__}); "
+                        "moving to the next configured AI provider.",
+                        flush=True,
+                    )
+                    break
 
                 if attempt >= MAX_PROVIDER_ATTEMPTS:
-                    if client is not None:
-                        print(
-                            f"Groq remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts. "
-                            "Falling back to Gemini.",
-                            flush=True,
-                        )
-                        break
-                    raise RuntimeError(
-                        f"Groq remained rate-limited after {MAX_PROVIDER_ATTEMPTS} attempts, "
-                        "and Gemini is not configured."
-                    ) from exc
+                    print(
+                        f"Groq remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts; "
+                        "moving to the next configured AI provider.",
+                        flush=True,
+                    )
+                    break
 
                 delay = retry_delay(attempt - 1)
                 print(
-                    f"Groq temporary failure or empty response: {exc}. "
-                    f"Retrying in {delay}s (attempt {attempt} of {MAX_PROVIDER_ATTEMPTS}).",
+                    f"Groq temporary failure (attempt {attempt}/{MAX_PROVIDER_ATTEMPTS}); "
+                    f"retrying in {delay}s.",
                     flush=True,
                 )
                 time.sleep(delay)
 
-    if client is None:
-        raise RuntimeError(
-            "GROQ_API_KEY is not configured or Groq is unavailable, and GEMINI_API_KEY is unavailable."
+    if client is not None and gemini_key:
+        for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
+            try:
+                response = client.models.generate_content(
+                    model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.55,
+                        max_output_tokens=3500,
+                    ),
+                )
+                if not getattr(response, "text", None) or not response.text.strip():
+                    raise RuntimeError("Gemini returned an empty response.")
+                print("Gemini generation succeeded.", flush=True)
+                return response
+            except Exception as exc:
+                last_provider_error = exc
+                if is_permanent_api_error(exc):
+                    print(
+                        f"Gemini returned a permanent error ({type(exc).__name__}); "
+                        "moving to OpenRouter if configured.",
+                        flush=True,
+                    )
+                    break
+                if not is_retryable_api_error(exc) and not isinstance(exc, RuntimeError):
+                    print(
+                        f"Gemini could not complete this request ({type(exc).__name__}); "
+                        "moving to OpenRouter if configured.",
+                        flush=True,
+                    )
+                    break
+                if attempt >= MAX_PROVIDER_ATTEMPTS:
+                    print(
+                        f"Gemini remained unavailable after {MAX_PROVIDER_ATTEMPTS} attempts; "
+                        "moving to OpenRouter if configured.",
+                        flush=True,
+                    )
+                    break
+
+                delay = retry_delay(attempt - 1)
+                print(
+                    f"Gemini temporary failure (attempt {attempt}/{MAX_PROVIDER_ATTEMPTS}); "
+                    f"retrying in {delay}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+
+    if openrouter_key:
+        print(
+            "Groq and Gemini did not complete this request. "
+            "Using OpenRouter's free Nemotron open-weight fallback.",
+            flush=True,
+        )
+        return generate_openrouter_content(
+            prompt,
+            openrouter_key,
+            temperature=0.55,
+            max_tokens=3500,
         )
 
-    for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
-        try:
-            response = client.models.generate_content(
-                model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.55,
-                    max_output_tokens=3500,
-                ),
-            )
-            if not getattr(response, "text", None) or not response.text.strip():
-                raise RuntimeError("Gemini returned an empty response.")
-            return response
-        except Exception as exc:
-            if is_permanent_api_error(exc):
-                raise RuntimeError(
-                    f"Permanent Gemini error; stopping retries: {exc}"
-                ) from exc
-            if not is_retryable_api_error(exc) and not isinstance(exc, RuntimeError):
-                raise RuntimeError(
-                    f"Non-retryable Gemini error; stopping retries: {exc}"
-                ) from exc
-            if attempt >= MAX_PROVIDER_ATTEMPTS:
-                raise RuntimeError(
-                    f"Gemini generation failed after {MAX_PROVIDER_ATTEMPTS} attempts: {exc}"
-                ) from exc
-
-            delay = retry_delay(attempt - 1)
-            print(
-                f"Gemini temporary failure or empty response: {exc}. "
-                f"Retrying in {delay}s (attempt {attempt} of {MAX_PROVIDER_ATTEMPTS}).",
-                flush=True,
-            )
-            time.sleep(delay)
-
+    if not groq_key and not gemini_key:
+        raise RuntimeError(
+            "Connect at least one AI provider: Groq, Google Gemini, or OpenRouter."
+        )
+    raise RuntimeError(
+        "All configured AI providers failed for this script section. "
+        "Check provider quotas, API keys, and connection status."
+    ) from last_provider_error
 
 def validate_narration(narration, publication_terms=None):
     """Reject empty, TTS-unfriendly, or source-publication-containing narration."""
@@ -572,10 +597,11 @@ def save_final_files(story, sections, minimum_total):
 def main():
     api_key = os.getenv("GEMINI_API_KEY")
     groq_api_key = os.getenv("GROQ_API_KEY")
+    openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
 
-    if not api_key and not groq_api_key:
+    if not api_key and not groq_api_key and not openrouter_api_key:
         raise RuntimeError(
-            "Configure at least one GitHub secret: GROQ_API_KEY or GEMINI_API_KEY."
+            "Connect at least one AI provider: Groq, Google Gemini, or OpenRouter."
         )
 
     if not CONFIG_FILE.exists():
