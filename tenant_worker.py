@@ -690,6 +690,7 @@ def read_generation_checkpoint(
 
     sections: list[str] = []
     conclusion_completed = False
+    checkpoint_valid = False
     if progress_path.exists():
         try:
             progress = json.loads(progress_path.read_text(encoding="utf-8"))
@@ -698,16 +699,24 @@ def read_generation_checkpoint(
                 and progress.get("headline") == story.get("title")
                 and isinstance(progress.get("sections"), list)
             ):
-                sections = [
-                    section for section in progress["sections"]
-                    if isinstance(section, str) and section.strip()
-                ]
-                conclusion_completed = bool(progress.get("conclusion_completed"))
+                checkpoint_valid = True
+                raw_sections = progress["sections"]
+                for section in raw_sections:
+                    if not isinstance(section, str) or not section.strip():
+                        break
+                    sections.append(section)
+                conclusion_completed = (
+                    bool(progress.get("conclusion_completed"))
+                    and len(sections) == len(raw_sections)
+                )
                 minimum_characters = int(
                     progress.get("minimum_required_characters") or minimum_characters
                 )
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            pass
+            # save_progress writes the JSON file in place. Ignore a read that
+            # happens midway through a write so an older durable checkpoint
+            # is never overwritten with an empty or partial one.
+            checkpoint_valid = False
 
     script_path = workdir / "output" / "episode" / "script.md"
     return {
@@ -715,9 +724,9 @@ def read_generation_checkpoint(
         "sections": sections,
         "minimum_narration_characters": minimum_characters,
         "conclusion_completed": conclusion_completed,
-        "script_complete": bool(script_path.exists() and conclusion_completed),
+        "script_complete": bool(checkpoint_valid and script_path.exists() and conclusion_completed),
+        "checkpoint_valid": checkpoint_valid,
     }
-
 
 def restore_generation_checkpoint(workdir: Path, checkpoint: dict[str, Any]) -> dict[str, Any]:
     """Restore the same selected story and accepted sections after a worker restart."""
@@ -770,6 +779,12 @@ def run_script_with_progress_checkpoint(
     def sync_progress(force: bool = False) -> None:
         nonlocal last_signature
         checkpoint = read_generation_checkpoint(workdir, story, minimum_characters)
+        if not checkpoint.get("checkpoint_valid"):
+            print(
+                "Generation progress file is currently being updated; keeping the previous durable checkpoint.",
+                flush=True,
+            )
+            return
         signature = (
             checkpoint["story"].get("title"),
             len(checkpoint["sections"]),
