@@ -26,6 +26,7 @@ function statusText(job: ManualJob | null): string {
   if (!job) return "";
   const scheduled = job.source === "workspace_schedule";
   if (job.status === "queued") {
+    if (job.activity?.message) return job.activity.message;
     return scheduled
       ? "A scheduled episode is already queued for this workspace. Manual runs are paused until it finishes."
       : "Queued — the worker will pick it up shortly.";
