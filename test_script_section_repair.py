@@ -49,7 +49,7 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         self.assertIn("Make ONLY these edits", prompt)
         self.assertIn("Keep every character outside the numeric expressions exactly", prompt)
         self.assertIn("Do not improve, polish, paraphrase, shorten, expand", prompt)
-        self.assertIn("score of 3-1", prompt)
+        self.assertIn("change only that score", prompt)
 
     def test_numbers_only_repair_is_classified_only_when_it_is_the_single_problem(self):
         self.assertTrue(is_numbers_only_repair([
