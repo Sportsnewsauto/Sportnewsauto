@@ -12,10 +12,12 @@ import base64
 import json
 from contextlib import redirect_stdout
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time as time_module
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
@@ -781,20 +783,18 @@ def run_script_with_progress_checkpoint(
     minimum_characters: int,
     timeout_seconds: int = 165 * 60,
 ) -> None:
-    """Run script generation and persist accepted sections while the process is alive."""
+    """Stream script logs and persist accepted sections plus live provider activity."""
     command = [sys.executable, filename]
     log_path = workdir / "script-generation.log"
+    activity_path = workdir / "output" / "episode" / "generation_activity.json"
     started = time_module.monotonic()
-    last_signature = None
+    last_checkpoint_signature = None
+    last_activity_signature = None
 
     def sync_progress(force: bool = False) -> None:
-        nonlocal last_signature
+        nonlocal last_checkpoint_signature
         checkpoint = read_generation_checkpoint(workdir, story, minimum_characters)
         if not checkpoint.get("checkpoint_valid"):
-            print(
-                "Generation progress file is currently being updated; keeping the previous durable checkpoint.",
-                flush=True,
-            )
             return
         signature = (
             checkpoint["story"].get("title"),
@@ -803,37 +803,128 @@ def run_script_with_progress_checkpoint(
             checkpoint["conclusion_completed"],
             checkpoint["script_complete"],
         )
-        if force or signature != last_signature:
+        if force or signature != last_checkpoint_signature:
             persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
-            last_signature = signature
+            last_checkpoint_signature = signature
             print(
                 f"Saved generation progress: {len(checkpoint['sections'])} accepted section(s), "
                 f"{sum(len(section) for section in checkpoint['sections'])} characters.",
                 flush=True,
             )
 
+    def sync_activity(force: bool = False) -> None:
+        nonlocal last_activity_signature
+        if not activity_path.exists():
+            return
+        try:
+            raw_activity = json.loads(activity_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            return
+        if not isinstance(raw_activity, dict):
+            return
+        # Only persist the small, safe status fields authored by the generator.
+        activity = {
+            key: raw_activity.get(key)
+            for key in (
+                "phase", "section_number", "attempt", "provider", "message", "updated_at"
+            )
+        }
+        if not isinstance(activity.get("message"), str):
+            return
+        signature = tuple(activity.get(key) for key in activity)
+        if force or signature != last_activity_signature:
+            job_payload["generation_activity"] = activity
+            db.patch(
+                "publishing_jobs",
+                {"id": f"eq.{job_id}", "status": "eq.processing"},
+                {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+            )
+            last_activity_signature = signature
+            print(f"Generation activity: {activity['message']}", flush=True)
+
+    job_payload["generation_activity"] = {
+        "phase": "starting",
+        "section_number": None,
+        "attempt": None,
+        "provider": None,
+        "message": "Starting the script generator and restoring its saved sections.",
+        "updated_at": iso_utc(now_utc()),
+    }
+    db.patch(
+        "publishing_jobs",
+        {"id": f"eq.{job_id}", "status": "eq.processing"},
+        {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+    )
     sync_progress(force=True)
+
+    output_queue: queue.Queue[str | None] = queue.Queue()
+
     with log_path.open("w", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             command,
             cwd=workdir,
             env=env,
-            stdout=log_file,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
         )
+
+        def relay_subprocess_output() -> None:
+            assert process.stdout is not None
+            try:
+                for line in process.stdout:
+                    output_queue.put(line)
+            finally:
+                output_queue.put(None)
+
+        output_thread = threading.Thread(
+            target=relay_subprocess_output,
+            name=f"podcast-script-output-{job_id[:8]}",
+            daemon=True,
+        )
+        output_thread.start()
+        reader_finished = False
+        timed_out = False
+
         try:
-            while process.poll() is None:
-                if time_module.monotonic() - started >= timeout_seconds:
+            while process.poll() is None or not reader_finished:
+                try:
+                    line = output_queue.get(timeout=1)
+                    if line is None:
+                        reader_finished = True
+                    else:
+                        log_file.write(line)
+                        log_file.flush()
+                        print(line, end="", flush=True)
+                except queue.Empty:
+                    pass
+
+                sync_progress()
+                sync_activity()
+
+                if (
+                    process.poll() is None
+                    and not timed_out
+                    and time_module.monotonic() - started >= timeout_seconds
+                ):
+                    timed_out = True
+                    print(
+                        "Script generation reached its execution deadline; "
+                        "stopping this attempt after saving the latest checkpoint.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     process.terminate()
                     try:
                         process.wait(timeout=15)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
-                    sync_progress(force=True)
-                    raise subprocess.TimeoutExpired(command, timeout_seconds)
-                time_module.sleep(5)
-                sync_progress()
+
+            process.wait()
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -842,11 +933,13 @@ def run_script_with_progress_checkpoint(
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+            output_thread.join(timeout=10)
 
-    output = log_path.read_text(encoding="utf-8", errors="replace")
-    if output:
-        print(output[-60000:], flush=True)
-    sync_progress(force=True)
+        sync_progress(force=True)
+        sync_activity(force=True)
+
+    if timed_out:
+        raise subprocess.TimeoutExpired(command, timeout_seconds)
     if process.returncode:
         raise subprocess.CalledProcessError(process.returncode, command)
 
