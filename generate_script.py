@@ -20,6 +20,7 @@ from script_section_repair import (
     find_sentence_repair_targets,
     is_numbers_only_repair,
     number_only_repair_preserves_text,
+    repair_publication_mentions_locally,
 )
 from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
@@ -755,6 +756,10 @@ def generate_section(
                 flush=True,
             )
             raise
+
+        # Publication-name removal is deterministic and sentence-local. Run it
+        # before spending another provider request on a name-only validation issue.
+        narration = repair_publication_mentions_locally(narration, publication_terms)
 
         if repair_response_rejected:
             problems = list(repair_problems)
