@@ -37,7 +37,6 @@ function statusText(job: ManualJob | null): string {
       ? "Your scheduled episode is currently being generated. Podcasti will not start a second episode for this workspace."
       : "Your episode is being generated and prepared for Spreaker.";
   }
-  if (job.status === "queued" && job.activity?.message) return job.activity.message;
   if (job.status === "completed") return "Your episode has been generated. Open Episodes to review or listen.";
   if (job.status === "cancelled") return "This run was cancelled because an allowance was reached.";
   return "The run failed. Check your RSS feed and verified API Connections, then try again.";
