@@ -762,7 +762,9 @@ def generate_section(
         narration = repair_publication_mentions_locally(narration, publication_terms)
 
         if repair_response_rejected:
-            problems = list(repair_problems)
+            # The local policy cleanup may still have repaired a detected
+            # source attribution even when the AI response format was invalid.
+            problems = validate_narration(narration, publication_terms)
         elif number_repair_anchor is not None:
             if number_only_repair_preserves_text(number_repair_anchor, narration):
                 problems = validate_narration(narration, publication_terms)
