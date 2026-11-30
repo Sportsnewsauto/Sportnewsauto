@@ -74,6 +74,73 @@ class GenerationCheckpointTests(unittest.TestCase):
         self.assertTrue(resumed["script_complete"])
         self.assertEqual(resumed["sections"], checkpoint["sections"])
 
+    def test_worker_streams_and_persists_section_provider_activity(self):
+        db = FakeDatabase()
+        story = {"title": "Live activity test story"}
+        payload = {}
+
+        class FinishedProcess:
+            def __init__(self, *args, **kwargs):
+                self.stdout = iter(["Generating section one.\\n"])
+                self.returncode = 0
+
+            def poll(self):
+                return 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        with tempfile.TemporaryDirectory() as temporary:
+            workdir = Path(temporary)
+            episode_dir = workdir / "output" / "episode"
+            episode_dir.mkdir(parents=True)
+            (episode_dir / "sections_progress.json").write_text(
+                json.dumps({
+                    "headline": story["title"],
+                    "completed_sections": 1,
+                    "current_narration_characters": 34,
+                    "minimum_required_characters": 5000,
+                    "sections": ["An accepted and durable section."],
+                    "conclusion_completed": False,
+                }),
+                encoding="utf-8",
+            )
+            (episode_dir / "generation_activity.json").write_text(
+                json.dumps({
+                    "phase": "provider_request",
+                    "section_number": 2,
+                    "attempt": 1,
+                    "provider": "Groq",
+                    "message": "Generating section 2 with Groq.",
+                    "updated_at": "2026-11-30T06:30:00+00:00",
+                }),
+                encoding="utf-8",
+            )
+
+            with patch("tenant_worker.subprocess.Popen", side_effect=FinishedProcess):
+                tenant_worker.run_script_with_progress_checkpoint(
+                    db,
+                    "job-1",
+                    payload,
+                    "generate_script.py",
+                    workdir,
+                    {},
+                    story,
+                    5000,
+                    timeout_seconds=60,
+                )
+
+        self.assertEqual(payload["generation_checkpoint"]["sections"], [
+            "An accepted and durable section."
+        ])
+        self.assertEqual(payload["generation_activity"]["phase"], "provider_request")
+        self.assertEqual(payload["generation_activity"]["provider"], "Groq")
+        self.assertEqual(payload["generation_activity"]["section_number"], 2)
+        self.assertTrue(any(
+            body.get("payload", {}).get("generation_activity", {}).get("provider") == "Groq"
+            for _table, _params, body in db.patches
+        ))
+
     def test_incomplete_generation_is_queued_with_saved_sections(self):
         db = FakeDatabase()
         payload = {
@@ -101,6 +168,8 @@ class GenerationCheckpointTests(unittest.TestCase):
             ["One accepted section."],
         )
         self.assertIn("resume automatically", body["last_error"])
+        self.assertEqual(body["payload"]["generation_activity"]["phase"], "retry_queued")
+        self.assertIn("1 accepted section(s) are saved", body["payload"]["generation_activity"]["message"])
 
 
 if __name__ == "__main__":
