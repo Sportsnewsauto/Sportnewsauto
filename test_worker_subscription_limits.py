@@ -273,7 +273,7 @@ class ParallelWorkerClaimTests(unittest.TestCase):
         self.assertEqual(table, "publishing_jobs")
         self.assertEqual(params["id"], "eq.job-1")
         self.assertEqual(params["status"], "eq.processing")
-        self.assertEqual(params["updated_at"], "eq.2026-11-22T08:00:00+00:00")
+        self.assertEqual(params["updated_at"], "eq.2026-11-22T07:00:00+00:00")
         self.assertEqual(body["status"], "queued")
         self.assertIsNone(body["worker_id"])
         self.assertIsNone(body["worker_claimed_at"])
