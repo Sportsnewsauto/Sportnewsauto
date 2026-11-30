@@ -31,11 +31,11 @@ class SectionProviderRotationTests(unittest.TestCase):
     def test_invalid_repair_skips_provider_only_for_current_section(self):
         responses = iter([
             SimpleNamespace(
-                text="The New York Post reported that she was arrested.",
+                text="The FBI reported that she was arrested.",
                 provider="groq",
             ),
             SimpleNamespace(
-                text='["She was arrested."]',
+                text='["Federal investigators said she was arrested."]',
                 provider="gemini",
             ),
             SimpleNamespace(
@@ -60,7 +60,7 @@ class SectionProviderRotationTests(unittest.TestCase):
                 1,
                 "",
                 0,
-                publication_terms=["New York Post"],
+                publication_terms=[],
             )
             next_section = generate_script.generate_section(
                 None,
@@ -68,10 +68,10 @@ class SectionProviderRotationTests(unittest.TestCase):
                 2,
                 "",
                 len(repaired),
-                publication_terms=["New York Post"],
+                publication_terms=[],
             )
 
-        self.assertEqual(repaired, "She was arrested.")
+        self.assertEqual(repaired, "Federal investigators said she was arrested.")
         self.assertEqual(next_section, "The search ended at sunrise.")
         self.assertEqual(observed_exclusions, [set(), {"groq"}, set()])
         self.assertEqual(RUN_DISABLED_PROVIDERS, set())
