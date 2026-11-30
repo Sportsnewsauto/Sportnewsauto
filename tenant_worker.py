@@ -957,15 +957,23 @@ def queue_generation_retry(
     checkpoint = job_payload.get("generation_checkpoint") or {}
     sections = checkpoint.get("sections") if isinstance(checkpoint, dict) else []
     section_count = len(sections) if isinstance(sections, list) else 0
+    previous_activity = job_payload.get("generation_activity")
+    previous_activity = previous_activity if isinstance(previous_activity, dict) else {}
+    previous_message = previous_activity.get("message")
+    previous_provider = previous_activity.get("provider")
+    previous_section = previous_activity.get("section_number")
+    activity_message = (
+        f"Generation paused after a bounded attempt. {section_count} accepted "
+        "section(s) are saved; the next scheduled worker run will resume this same story."
+    )
+    if isinstance(previous_message, str) and previous_message:
+        activity_message += f" Last attempt: {previous_message}"
     job_payload["generation_activity"] = {
         "phase": "retry_queued",
-        "section_number": section_count,
+        "section_number": previous_section if isinstance(previous_section, int) else section_count,
         "attempt": None,
-        "provider": None,
-        "message": (
-            f"Generation paused after a bounded attempt. {section_count} accepted "
-            "section(s) are saved; the next scheduled worker run will resume this same story."
-        ),
+        "provider": previous_provider if isinstance(previous_provider, str) else None,
+        "message": activity_message[:500],
         "updated_at": iso_utc(now_utc()),
     }
     db.patch(
