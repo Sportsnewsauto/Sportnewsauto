@@ -30,8 +30,9 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         self.assertIn("TARGETED SECTION REPAIR", prompt)
         self.assertIn("Make the smallest possible changes", prompt)
         self.assertIn("not replace it with a new section", prompt.lower())
-        self.assertIn("Publication/source names to remove: BBC", prompt)
-        self.assertIn("Acronyms or initialisms to expand: BBC", prompt)
+        self.assertIn("forbidden source-name matches", prompt)
+        self.assertNotIn("BBC", prompt)
+        self.assertIn("uppercase abbreviations", prompt)
         self.assertIn("preserve", prompt.lower())
 
     def test_numbers_only_error_gets_a_strict_numbers_only_prompt(self):
@@ -96,8 +97,8 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
             rejected_draft="The result was 3-1.",
             validation_problems=["numeric digits were found instead of spoken number wording"],
         )
-        self.assertIn("Identify and remove any publication/source names", prompt)
-        self.assertIn("Identify and expand any remaining acronyms", prompt)
+        self.assertIn("forbidden source-name matches", prompt)
+        self.assertIn("uppercase abbreviations", prompt)
         self.assertIn("REPAIR MODE: NUMBERS ONLY", prompt)
 
 
