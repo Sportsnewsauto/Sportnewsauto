@@ -15,7 +15,9 @@ from google.genai import types
 
 from podcast_policy import find_publication_mentions, load_publication_terms
 from script_section_repair import (
-    build_section_repair_prompt,
+    apply_sentence_repair_response,
+    build_sentence_repair_prompt,
+    find_sentence_repair_targets,
     is_numbers_only_repair,
     number_only_repair_preserves_text,
 )
@@ -664,6 +666,10 @@ def generate_section(
     attempt = 0
     number_repair_anchor = None
     number_repair_problems = []
+    repair_anchor = None
+    repair_targets = None
+    repair_problems = []
+    repair_response_rejected = False
 
     while True:
         attempt += 1
@@ -693,7 +699,26 @@ def generate_section(
                 provider=getattr(response, "provider", None),
                 message=f"Validating the AI draft for {'the conclusion' if is_conclusion else f'section {section_number}'}.",
             )
-            narration = clean_response(response.text or "")
+
+            repair_response_rejected = False
+            if repair_anchor is None:
+                narration = clean_response(response.text or "")
+            else:
+                try:
+                    narration = apply_sentence_repair_response(
+                        repair_anchor,
+                        repair_targets or [],
+                        response.text or "",
+                    )
+                except ValueError as exc:
+                    # Do not let an invalid response replace or rewrite the saved draft.
+                    narration = repair_anchor
+                    repair_response_rejected = True
+                    print(
+                        f"{getattr(response, 'provider', 'AI provider')} returned an invalid "
+                        f"sentence-only repair ({type(exc).__name__}); the existing section is unchanged.",
+                        flush=True,
+                    )
         except Exception as exc:
             # The provider helper owns bounded request retries and provider failover.
             print(
@@ -703,13 +728,20 @@ def generate_section(
             )
             raise
 
-        if number_repair_anchor is not None:
+        if repair_response_rejected:
+            problems = list(repair_problems)
+        elif number_repair_anchor is not None:
             if number_only_repair_preserves_text(number_repair_anchor, narration):
                 problems = validate_narration(narration, publication_terms)
             else:
-                # Reject a repair that rewrites any non-numeric text. Keep asking
-                # against the original accepted draft, not the altered response.
+                # Reject the entire patch if any non-numeric wording changed.
+                narration = repair_anchor or number_repair_anchor
                 problems = list(number_repair_problems)
+                repair_response_rejected = True
+                print(
+                    "Rejected a numbers-only repair that changed text outside the numeric expressions.",
+                    flush=True,
+                )
         else:
             problems = validate_narration(narration, publication_terms)
             if is_numbers_only_repair(problems):
@@ -737,13 +769,13 @@ def generate_section(
             section_number=section_number,
             attempt=attempt,
             provider=provider_name,
-            message=f"The draft for section {section_number} needs a targeted repair before it can be saved.",
+            message=f"The draft for section {section_number} needs a sentence-scoped repair before it can be saved.",
         )
         if provider_name:
             disable_provider_for_run(provider_name)
             print(
-                f"{provider_name} returned a draft that failed validation; "
-                "the next provider will repair this draft instead of replacing the section.",
+                f"{provider_name} did not produce a valid repair; the next provider will receive "
+                "only the sentence(s) that still fail validation.",
                 flush=True,
             )
 
@@ -753,20 +785,31 @@ def generate_section(
                 f"after {MAX_SECTION_ATTEMPTS} attempts: {', '.join(problems)}"
             )
 
-        repair_draft = number_repair_anchor or narration
-        publication_mentions = find_publication_mentions(repair_draft, publication_terms)
-        acronyms = re.findall(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", repair_draft)
-        current_prompt = build_section_repair_prompt(
-            section_instructions="Make only the requested correction to the rejected narration. Preserve everything else.",
-            rejected_draft=repair_draft,
-            validation_problems=problems,
+        # Keep successful fixes from earlier providers, but never splice an invalid
+        # or structurally malformed response into the section.
+        if repair_anchor is None or not repair_response_rejected:
+            repair_anchor = narration
+        repair_problems = list(problems)
+        repair_targets = find_sentence_repair_targets(
+            repair_anchor,
+            repair_problems,
+            publication_terms,
+        )
+        if not repair_targets:
+            raise RuntimeError(
+                f"Could not isolate the sentences needing repair in {label} {section_number}: "
+                f"{', '.join(problems)}"
+            )
+
+        current_prompt = build_sentence_repair_prompt(
+            targets=repair_targets,
+            validation_problems=repair_problems,
             previous_provider=provider_name,
-            publication_mentions=publication_mentions,
-            acronyms=acronyms,
         )
         print(
-            f"Sending the existing {label} {section_number} to the next available AI "
-            f"for targeted repair. Issues: {'; '.join(problems)}",
+            f"Sending {len(repair_targets)} affected sentence(s) from the existing {label} "
+            f"{section_number} to the next AI. All other section text will remain unchanged. "
+            f"Issues: {'; '.join(problems)}",
             flush=True,
         )
 
