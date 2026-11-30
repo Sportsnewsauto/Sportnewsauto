@@ -208,6 +208,14 @@ def repair_publication_mentions_locally(
                 flags=re.IGNORECASE,
             )
 
+            # Remove trailing tags such as ", [source] reported."
+            sentence = re.sub(
+                rf",\s*{named_source}\s+(?:{reporting_verbs})\s*(?P<punct>[.!?])?([\"')\]]*)$",
+                lambda match: (match.group("punct") or "") + match.group(2),
+                sentence,
+                flags=re.IGNORECASE,
+            )
+
             # Replace a source used as the grammatical subject with a neutral
             # report attribution, preserving the reported fact.
             def neutral_subject(match):
@@ -223,14 +231,6 @@ def repair_publication_mentions_locally(
             sentence = re.sub(
                 rf"\b{named_source}\s+(?P<verb>{reporting_verbs})\b",
                 neutral_subject,
-                sentence,
-                flags=re.IGNORECASE,
-            )
-
-            # Remove trailing tags such as ", [source] reported."
-            sentence = re.sub(
-                rf",\s*{named_source}\s+(?:{reporting_verbs})\s*(?P<punct>[.!?])?([\"')\]]*)$",
-                lambda match: (match.group("punct") or "") + match.group(2),
                 sentence,
                 flags=re.IGNORECASE,
             )
