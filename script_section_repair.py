@@ -259,6 +259,11 @@ def repair_publication_mentions_locally(
             sentence = re.sub(r"^\s*[,;:]\s*", "", sentence)
             sentence = re.sub(r",\s*([.!?])", r"\1", sentence)
             sentence = sentence.strip()
+            sentence = re.sub(
+                r"^([\"'([{]*)([a-z])",
+                lambda match: match.group(1) + match.group(2).upper(),
+                sentence,
+            )
 
         repaired_parts.append(sentence)
         cursor = end
