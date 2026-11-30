@@ -42,23 +42,28 @@ class StaleProcessingRecoveryTests(unittest.TestCase):
 
         self.assertEqual(count, 1)
         self.assertEqual(db.rows[0]["status"], "queued")
-        self.assertIn("stale processing lease", db.rows[0]["last_error"])
+        self.assertIn("expired worker lease", db.rows[0]["last_error"])
 
-    def test_does_not_touch_recent_or_checkpointed_jobs(self):
+    def test_recent_jobs_are_untouched_but_expired_spreaker_checkpoints_are_requeued(self):
         now = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
         db = FakeDatabase([
             {"id": "job-recent", "status": "processing",
              "updated_at": (now - timedelta(minutes=30)).isoformat(), "payload": {}},
             {"id": "job-checkpoint", "status": "processing",
              "updated_at": (now - timedelta(hours=5)).isoformat(),
+             "worker_id": "old-worker",
+             "worker_claimed_at": (now - timedelta(hours=5)).isoformat(),
              "payload": {"worker_stage": "spreaker_published", "recovery_episode": {"id": "ep"}}},
         ])
 
         count = tenant_worker.requeue_stale_processing_jobs(db, now)
 
-        self.assertEqual(count, 0)
-        self.assertEqual(db.patches, [])
-
+        self.assertEqual(count, 1)
+        self.assertEqual(db.rows[0]["status"], "processing")
+        self.assertEqual(db.rows[1]["status"], "queued")
+        self.assertIsNone(db.rows[1]["worker_id"])
+        self.assertIsNone(db.rows[1]["worker_claimed_at"])
+        self.assertEqual(len(db.patches), 1)
 
 if __name__ == "__main__":
     unittest.main()

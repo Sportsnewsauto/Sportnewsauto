@@ -23,10 +23,22 @@ class RecordingDatabase:
     def __init__(self, rows=None):
         self.rows = rows or []
         self.calls = []
+        self.patch_calls = []
+        self.rpc_calls = []
+        self.rpc_result = []
+        self.patch_result = [{"id": "job-1"}]
 
     def select(self, table, **params):
         self.calls.append((table, params))
         return self.rows
+
+    def patch(self, table, params, body):
+        self.patch_calls.append((table, params, body))
+        return self.patch_result
+
+    def rpc(self, function, arguments):
+        self.rpc_calls.append((function, arguments))
+        return self.rpc_result
 
 
 class PendingWorkerOutputTests(unittest.TestCase):
@@ -191,6 +203,80 @@ class SubscriptionEntitlementTests(unittest.TestCase):
             params["status"],
             "in.(draft,queued,processing,ready,published)",
         )
+
+
+class ParallelWorkerClaimTests(unittest.TestCase):
+    def test_claim_uses_stable_worker_id_through_idempotent_rpc(self):
+        db = RecordingDatabase()
+        db.rpc_result = [{"id": "job-1", "owner_id": "owner-1", "status": "processing"}]
+
+        job = tenant_worker.claim_next_publishing_job(db, "run-123-attempt-1-slot-2")
+
+        self.assertEqual(job["id"], "job-1")
+        self.assertEqual(
+            db.rpc_calls,
+            [("claim_next_publishing_job", {"p_worker_id": "run-123-attempt-1-slot-2"})],
+        )
+
+    def test_terminal_job_update_releases_worker_lease(self):
+        db = RecordingDatabase()
+
+        tenant_worker.mark_job(db, "job-1", "completed")
+
+        table, params, body = db.patch_calls[0]
+        self.assertEqual(table, "publishing_jobs")
+        self.assertEqual(params, {"id": "eq.job-1"})
+        self.assertEqual(body["status"], "completed")
+        self.assertIsNone(body["worker_id"])
+        self.assertIsNone(body["worker_claimed_at"])
+
+    def test_incomplete_generation_retry_releases_worker_lease(self):
+        db = RecordingDatabase()
+        payload = {
+            "generation_in_progress": True,
+            "generation_checkpoint": {"sections": ["accepted section"]},
+        }
+
+        tenant_worker.queue_generation_retry(db, "job-1", payload, RuntimeError("provider failure"))
+
+        table, params, body = db.patch_calls[0]
+        self.assertEqual(table, "publishing_jobs")
+        self.assertEqual(params, {"id": "eq.job-1", "status": "eq.processing"})
+        self.assertEqual(body["status"], "queued")
+        self.assertIsNone(body["worker_id"])
+        self.assertIsNone(body["worker_claimed_at"])
+        self.assertFalse(body["payload"]["generation_in_progress"])
+        self.assertEqual(body["payload"]["generation_checkpoint"], {"sections": ["accepted section"]})
+
+    def test_stale_post_spreaker_checkpoint_can_be_reclaimed_after_lease_expires(self):
+        stale_job = {
+            "id": "job-1",
+            "updated_at": "2026-11-22T07:00:00+00:00",
+            "payload": {
+                "worker_stage": "spreaker_published",
+                "recovery_episode": {"spreaker_episode_id": "123"},
+            },
+        }
+
+        class StaleDatabase(RecordingDatabase):
+            def select(self, table, **params):
+                self.calls.append((table, params))
+                return [stale_job]
+
+        db = StaleDatabase()
+        current = datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
+
+        requeued = tenant_worker.requeue_stale_processing_jobs(db, current)
+
+        self.assertEqual(requeued, 1)
+        table, params, body = db.patch_calls[0]
+        self.assertEqual(table, "publishing_jobs")
+        self.assertEqual(params["id"], "eq.job-1")
+        self.assertEqual(params["status"], "eq.processing")
+        self.assertEqual(params["updated_at"], "eq.2026-11-22T07:00:00+00:00")
+        self.assertEqual(body["status"], "queued")
+        self.assertIsNone(body["worker_id"])
+        self.assertIsNone(body["worker_claimed_at"])
 
 
 if __name__ == "__main__":

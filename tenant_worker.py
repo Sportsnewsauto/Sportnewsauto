@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time as time_module
+import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -82,12 +83,12 @@ class SupabaseRest:
         if not SUPABASE_SECRET_KEY.startswith("sb_secret_"):
             self.session.headers["Authorization"] = f"Bearer {SUPABASE_SECRET_KEY}"
 
-    def request(self, method: str, table: str, *, params=None, body=None, prefer=None):
+    def request(self, method: str, table: str, *, params=None, body=None, prefer=None, retry_safe: bool = False):
         method = method.upper()
         headers = {}
         if prefer:
             headers["Prefer"] = prefer
-        retry_safe = method in self.RETRYABLE_METHODS
+        retry_safe = retry_safe or method in self.RETRYABLE_METHODS
 
         for attempt in range(4):
             try:
@@ -152,6 +153,10 @@ class SupabaseRest:
 
     def patch(self, table: str, params, body):
         return self.request("PATCH", table, params=params, body=body, prefer="return=representation")
+
+    def rpc(self, function: str, arguments: dict[str, Any]):
+        """Call an idempotent worker RPC through Supabase PostgREST."""
+        return self.request("POST", f"rpc/{function}", body=arguments, retry_safe=True)
 
 
 def now_utc() -> datetime:
@@ -462,7 +467,13 @@ def workspace_ad_slots(db: SupabaseRest, owner_id: str) -> list[dict[str, int]]:
 
 
 def mark_job(db: SupabaseRest, job_id: str, status: str, error: str | None = None):
-    patch = {"status": status, "updated_at": iso_utc(now_utc()), "last_error": error[:2000] if error else None}
+    patch = {
+        "status": status,
+        "updated_at": iso_utc(now_utc()),
+        "last_error": error[:2000] if error else None,
+        "worker_id": None,
+        "worker_claimed_at": None,
+    }
     db.patch("publishing_jobs", {"id": f"eq.{job_id}"}, patch)
 
 
@@ -865,6 +876,8 @@ def queue_generation_retry(
                 f"{type(error).__name__}: {error}"
             )[:2000],
             "payload": job_payload,
+            "worker_id": None,
+            "worker_claimed_at": None,
         },
     )
     print(
@@ -1227,7 +1240,7 @@ STALE_PROCESSING_TIMEOUT = timedelta(hours=4)
 
 
 def requeue_stale_processing_jobs(db: SupabaseRest, current: datetime | None = None) -> int:
-    """Return abandoned processing jobs to the queue without touching live or checkpointed jobs."""
+    """Return abandoned processing jobs to the queue after their lease expires."""
     now = current or now_utc()
     cutoff = iso_utc(now - STALE_PROCESSING_TIMEOUT)
     stale = db.select(
@@ -1239,12 +1252,11 @@ def requeue_stale_processing_jobs(db: SupabaseRest, current: datetime | None = N
     )
     requeued = 0
     for job in stale:
-        payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
-        if payload.get("worker_stage") in {"spreaker_published", "spreaker_review_ready"}:
-            continue
         # Compare the observed timestamp as a lightweight lease CAS. If another
         # worker refreshed the job after our SELECT, this PATCH affects no row.
-        claimed = db.patch(
+        # This also recovers durable post-Spreaker checkpoints, but only after
+        # the previous worker's four-hour lease has expired.
+        released = db.patch(
             "publishing_jobs",
             {
                 "id": f"eq.{job['id']}",
@@ -1254,45 +1266,58 @@ def requeue_stale_processing_jobs(db: SupabaseRest, current: datetime | None = N
             {
                 "status": "queued",
                 "updated_at": iso_utc(now),
-                "last_error": "Recovered stale processing lease after the worker stopped reporting progress. The job was returned to the queue.",
+                "last_error": "Recovered an expired worker lease. The saved checkpoint, if present, will be resumed safely.",
+                "worker_id": None,
+                "worker_claimed_at": None,
             },
         )
-        if claimed:
+        if released:
             requeued += 1
             print(f"Requeued abandoned worker job {job['id']}.", flush=True)
     return requeued
 
+def current_worker_id(*, required: bool = False) -> str:
+    """Return the stable identity shared by the claim and processing steps."""
+    configured = os.getenv("PODCASTI_WORKER_ID", "").strip()
+    if configured:
+        if len(configured) > 200:
+            raise RuntimeError("PODCASTI_WORKER_ID must be 200 characters or fewer.")
+        return configured
+    if required:
+        raise RuntimeError("PODCASTI_WORKER_ID must be set before claiming a worker job.")
+    return f"local-{uuid.uuid4()}"
 
-def process_queued_jobs(db: SupabaseRest):
-    requeue_stale_processing_jobs(db)
-    pending = db.select(
-        "publishing_jobs",
-        select="id,owner_id,job_type,status,payload",
-        status="in.(queued,processing)",
-        order="created_at.asc",
-        limit="20",
+
+def claim_next_publishing_job(db: SupabaseRest, worker_id: str) -> dict[str, Any] | None:
+    """Atomically claim one queued job, or resume this worker's current claim."""
+    if not worker_id or len(worker_id) > 200:
+        raise ValueError("A valid worker ID is required to claim a publishing job.")
+    rows = db.rpc(
+        "claim_next_publishing_job",
+        {"p_worker_id": worker_id},
     )
-    for job in pending:
+    if not rows:
+        return None
+    if not isinstance(rows, list) or not isinstance(rows[0], dict):
+        raise RuntimeError("Supabase returned an invalid worker job claim.")
+    return rows[0]
+
+
+def process_queued_jobs(db: SupabaseRest, worker_id: str):
+    """Keep claiming distinct jobs until the queue is empty or a job needs a later retry."""
+    requeue_stale_processing_jobs(db)
+
+    while True:
+        job = claim_next_publishing_job(db, worker_id)
+        if job is None:
+            break
+
         job_id = job["id"]
         owner_id = job["owner_id"]
         payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
         recovery_episode = payload.get("recovery_episode")
         recovery_stage = payload.get("worker_stage") in {"spreaker_published", "spreaker_review_ready"}
         is_recovery = recovery_stage and isinstance(recovery_episode, dict)
-
-        # Only recover processing jobs that have a durable post-Spreaker
-        # checkpoint. Other processing jobs may still belong to an active run.
-        if job.get("status") == "processing" and not is_recovery:
-            continue
-
-        if job.get("status") == "queued":
-            claimed = db.patch(
-                "publishing_jobs",
-                {"id": f"eq.{job_id}", "status": "eq.queued"},
-                {"status": "processing", "updated_at": iso_utc(now_utc())},
-            )
-            if not claimed:
-                continue
 
         try:
             if is_recovery:
@@ -1358,6 +1383,7 @@ def process_queued_jobs(db: SupabaseRest):
                 run_pipeline(db, owner_id, settings, workspace, job_id, payload)
             else:
                 raise RuntimeError("Unsupported publishing job type.")
+
             mark_job(db, job_id, "completed")
         except Exception as exc:
             print(f"Job {job_id} failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
@@ -1374,7 +1400,8 @@ def process_queued_jobs(db: SupabaseRest):
                     f"[{owner_id}] Spreaker succeeded; job {job_id} queued for database-only recovery.",
                     flush=True,
                 )
-                continue
+                # Do not immediately reclaim a just-requeued recovery job.
+                return
 
             # If the checkpoint update may have timed out after Postgres committed it,
             # read the job before deciding whether this was a real generation failure.
@@ -1400,7 +1427,7 @@ def process_queued_jobs(db: SupabaseRest):
                     f"[{owner_id}] Spreaker checkpoint recovered after a database response error; job queued for finalization.",
                     flush=True,
                 )
-                continue
+                return
 
             if (
                 job.get("job_type") == "generate_episode"
@@ -1408,7 +1435,9 @@ def process_queued_jobs(db: SupabaseRest):
                 and isinstance(payload.get("generation_checkpoint"), dict)
             ):
                 queue_generation_retry(db, job_id, payload, exc)
-                continue
+                # Keep the existing retry cadence: an incomplete job is resumed
+                # by the next worker cycle, not re-run continuously in this slot.
+                return
 
             mark_job(db, job_id, "failed", str(exc))
             if job.get("job_type") == "generate_episode":
@@ -1427,7 +1456,6 @@ def process_queued_jobs(db: SupabaseRest):
                         file=sys.stderr,
                         flush=True,
                     )
-
 
 def enqueue_due_workspaces(db: SupabaseRest):
     current = now_utc()
@@ -1473,31 +1501,20 @@ def enqueue_due_workspaces(db: SupabaseRest):
 
 
 def check_pending_work() -> bool:
-    """Enqueue due scheduled slots, then report whether the worker has queued jobs."""
+    """Claim the first job for this matrix slot before installing heavy dependencies."""
     if len(CREDENTIAL_ENCRYPTION_KEY) != 32:
         raise RuntimeError("CREDENTIAL_ENCRYPTION_KEY must decode to exactly 32 bytes.")
+    worker_id = current_worker_id(required=True)
     db = SupabaseRest()
     enqueue_due_workspaces(db)
-    queued = db.select(
-        "publishing_jobs",
-        select="id",
-        status="eq.queued",
-        limit="1",
-    )
-    if queued:
-        return True
-
-    # A runner can be interrupted after Spreaker publishes and after the
-    # recovery checkpoint is saved but before the Episodes row is finalized.
-    # Keep these jobs visible to the lightweight poller for DB-only recovery.
-    recoverable = db.select(
-        "publishing_jobs",
-        select="id",
-        status="eq.processing",
-        **{"payload->>worker_stage": "in.(spreaker_published,spreaker_review_ready)"},
-        limit="1",
-    )
-    return bool(recoverable)
+    requeue_stale_processing_jobs(db)
+    job = claim_next_publishing_job(db, worker_id)
+    if job:
+        print(
+            f"Worker slot claimed job {job.get('id')} for workspace {job.get('owner_id')}.",
+            flush=True,
+        )
+    return job is not None
 
 
 def report_pending_work_status() -> None:
@@ -1513,9 +1530,10 @@ def main():
     if len(CREDENTIAL_ENCRYPTION_KEY) != 32:
         raise RuntimeError("CREDENTIAL_ENCRYPTION_KEY must decode to exactly 32 bytes.")
     db = SupabaseRest()
+    worker_id = current_worker_id()
     enqueue_due_workspaces(db)
-    process_queued_jobs(db)
-    print("Multi-workspace podcast worker finished.", flush=True)
+    process_queued_jobs(db, worker_id)
+    print(f"Multi-workspace podcast worker slot {worker_id} finished.", flush=True)
 
 
 if __name__ == "__main__":

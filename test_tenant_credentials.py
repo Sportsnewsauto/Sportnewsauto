@@ -98,15 +98,16 @@ class CredentialIsolationTests(unittest.TestCase):
     @patch("tenant_worker.SupabaseRest")
     def test_lightweight_queue_check_reports_pending_manual_jobs(self, database, enqueue):
         db = database.return_value
-        db.select.return_value = [{"id": "queued-manual-job"}]
+        db.select.return_value = []
+        db.rpc.return_value = [{"id": "queued-manual-job", "owner_id": "owner-1"}]
 
-        self.assertTrue(tenant_worker.check_pending_work())
+        with patch.dict(os.environ, {"PODCASTI_WORKER_ID": "test-slot-1"}):
+            self.assertTrue(tenant_worker.check_pending_work())
+
         enqueue.assert_called_once_with(db)
-        db.select.assert_called_once_with(
-            "publishing_jobs",
-            select="id",
-            status="eq.queued",
-            limit="1",
+        db.rpc.assert_called_once_with(
+            "claim_next_publishing_job",
+            {"p_worker_id": "test-slot-1"},
         )
 
     @patch("tenant_worker.enqueue_due_workspaces")
@@ -114,9 +115,16 @@ class CredentialIsolationTests(unittest.TestCase):
     def test_lightweight_queue_check_skips_pipeline_when_queue_is_empty(self, database, enqueue):
         db = database.return_value
         db.select.return_value = []
+        db.rpc.return_value = []
 
-        self.assertFalse(tenant_worker.check_pending_work())
+        with patch.dict(os.environ, {"PODCASTI_WORKER_ID": "test-slot-1"}):
+            self.assertFalse(tenant_worker.check_pending_work())
+
         enqueue.assert_called_once_with(db)
+        db.rpc.assert_called_once_with(
+            "claim_next_publishing_job",
+            {"p_worker_id": "test-slot-1"},
+        )
 
     def test_credentials_are_requested_only_for_the_current_owner(self):
         db = WorkspaceScopedDatabase({
