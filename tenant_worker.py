@@ -784,7 +784,7 @@ def run_script_with_progress_checkpoint(
     timeout_seconds: int = 165 * 60,
 ) -> None:
     """Stream script logs and persist accepted sections plus live provider activity."""
-    command = [sys.executable, filename]
+    command = [sys.executable, "-u", filename]
     log_path = workdir / "script-generation.log"
     activity_path = workdir / "output" / "episode" / "generation_activity.json"
     started = time_module.monotonic()
