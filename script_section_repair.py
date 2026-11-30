@@ -133,10 +133,10 @@ EXISTING SECTION DRAFT — PRESERVE AND REPAIR THIS TEXT
 
 
 # Sentence-scoped repairs keep valid narration outside the AI's edit boundary.
-_SENTENCE_BOUNDARY = re.compile(r"[.!?][\"')\\]]*\\s+|\\n+")
+_SENTENCE_BOUNDARY = re.compile(r"[.!?][\"')\]]*\s+|\n+")
 _REPAIR_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])")
-_REPAIR_DOTTED_INITIALS = re.compile(r"\\b(?:[A-Z]\\.){2,}")
-_REPAIR_DOTTED_COUNTRY = re.compile(r"\\b(?:U\\.S\\.|U\\.N\\.|E\\.U\\.|U\\.K\\.)\\b", re.IGNORECASE)
+_REPAIR_DOTTED_INITIALS = re.compile(r"\b(?:[A-Z]\.){2,}")
+_REPAIR_DOTTED_COUNTRY = re.compile(r"\b(?:U\.S\.|U\.N\.|E\.U\.|U\.K\.)\b", re.IGNORECASE)
 
 
 def _sentence_spans(text: str) -> list[tuple[int, int]]:
@@ -188,7 +188,7 @@ def find_sentence_repair_targets(
         if terms:
             for term in terms:
                 pattern = re.compile(
-                    r"(?<![\\w])" + re.escape(term) + r"(?![\\w])",
+                    r"(?<![\w])" + re.escape(term) + r"(?![\w])",
                     re.IGNORECASE,
                 )
                 for match in pattern.finditer(sentence):
@@ -204,7 +204,7 @@ def find_sentence_repair_targets(
             _REPAIR_DOTTED_INITIALS.search(sentence)
             or _REPAIR_DOTTED_COUNTRY.search(sentence)
         )
-        has_numbers = needs_numbers and bool(re.search(r"\\d", sentence))
+        has_numbers = needs_numbers and bool(re.search(r"\d", sentence))
         if not (local_publication_spans or has_acronym or has_dotted or has_numbers):
             continue
 
@@ -251,9 +251,9 @@ def build_sentence_repair_prompt(
         issues = ", ".join(str(item) for item in target.get("issues", []))
         if not sentence:
             raise ValueError("A repair target cannot be empty.")
-        sections.append(f"SENTENCE {index} — detected issue(s): {issues}\\n{sentence}\\nEND SENTENCE {index}")
+        sections.append(f"SENTENCE {index} — detected issue(s): {issues}\n{sentence}\nEND SENTENCE {index}")
 
-    problem_lines = "\\n".join(f"- {str(item).strip()}" for item in validation_problems if str(item).strip())
+    problem_lines = "\n".join(f"- {str(item).strip()}" for item in validation_problems if str(item).strip())
     provider = previous_provider or "the previous AI provider"
     return f"""You are Podcasti's surgical copy editor. This is NOT a section rewrite.
 
@@ -288,8 +288,8 @@ def parse_sentence_repair_response(response: str, expected_count: int) -> list[s
         raise ValueError("The AI returned an empty sentence-repair response.")
 
     cleaned = response.strip()
-    cleaned = re.sub(r"\\A```(?:json)?\\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\\s*```\\Z", "", cleaned)
+    cleaned = re.sub(r"\A```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```\Z", "", cleaned)
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError:
