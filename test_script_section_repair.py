@@ -2,9 +2,13 @@
 import unittest
 
 from script_section_repair import (
+    apply_sentence_repair_response,
     build_section_repair_prompt,
+    build_sentence_repair_prompt,
+    find_sentence_repair_targets,
     is_numbers_only_repair,
     number_only_repair_preserves_text,
+    parse_sentence_repair_response,
 )
 
 
@@ -103,6 +107,84 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         self.assertIn("uppercase abbreviations", prompt)
         self.assertIn("REPAIR MODE: NUMBERS ONLY", prompt)
 
+
+
+    def test_repairs_only_sentences_with_current_validation_failures(self):
+        draft = (
+            "The team won 3-1. "
+            "The BBC reported the CEO's decision. "
+            "The next match is tomorrow."
+        )
+        problems = [
+            "numeric digits were found instead of spoken number wording",
+            "an uppercase acronym or initialism was found",
+            "one or more external publication or source-feed names were found",
+        ]
+        targets = find_sentence_repair_targets(draft, problems, ["BBC"])
+
+        self.assertEqual(len(targets), 2)
+        self.assertEqual(targets[0]["original"], "The team won 3-1.")
+        self.assertNotIn("BBC", targets[1]["prompt_text"])
+        self.assertIn("[external source name removed]", targets[1]["prompt_text"])
+        self.assertIn("CEO", targets[1]["prompt_text"])
+        self.assertEqual(targets[0]["issues"], ["numeric wording"])
+        self.assertIn("uppercase abbreviation or initialism", targets[1]["issues"])
+
+    def test_sentence_repair_splices_only_flagged_sentences(self):
+        draft = (
+            "The team won 3-1. "
+            "The BBC reported the CEO's decision. "
+            "The next match is tomorrow."
+        )
+        problems = [
+            "numeric digits were found instead of spoken number wording",
+            "an uppercase acronym or initialism was found",
+            "one or more external publication or source-feed names were found",
+        ]
+        targets = find_sentence_repair_targets(draft, problems, ["BBC"])
+        repaired = apply_sentence_repair_response(
+            draft,
+            targets,
+            '["The team won three to one.", "The decision was confirmed."]',
+        )
+
+        self.assertEqual(
+            repaired,
+            "The team won three to one. "
+            "The decision was confirmed. "
+            "The next match is tomorrow.",
+        )
+
+    def test_repair_prompt_contains_only_affected_sentences_and_requests_json(self):
+        draft = "The BBC reported a result. The team trained today."
+        targets = find_sentence_repair_targets(
+            draft,
+            ["one or more external publication or source-feed names were found"],
+            ["BBC"],
+        )
+        prompt = build_sentence_repair_prompt(
+            targets=targets,
+            validation_problems=[
+                "one or more external publication or source-feed names were found"
+            ],
+            previous_provider="Groq",
+        )
+
+        self.assertIn("Return one valid JSON array", prompt)
+        self.assertIn("[external source name removed]", prompt)
+        self.assertNotIn("The team trained today.", prompt)
+        self.assertNotIn("BBC", prompt)
+
+    def test_sentence_repair_response_rejects_bad_shape_and_unrepaired_placeholder(self):
+        with self.assertRaises(ValueError):
+            parse_sentence_repair_response("Not JSON", 1)
+        with self.assertRaises(ValueError):
+            parse_sentence_repair_response('["one", "two"]', 1)
+        with self.assertRaises(ValueError):
+            parse_sentence_repair_response(
+                '["The [external source name removed] reported it."]',
+                1,
+            )
 
 if __name__ == "__main__":
     unittest.main()
