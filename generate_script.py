@@ -161,6 +161,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
     zai_key = os.getenv("ZAI_API_KEY")
     last_provider_error = None
+    last_provider_name = None
     provider_configuration = (
         ("groq", "Groq", bool(groq_key)),
         ("gemini", "Gemini", bool(gemini_keys)),
@@ -225,6 +226,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
                 return SimpleNamespace(text=content, provider="groq")
             except Exception as exc:
                 last_provider_error = exc
+                last_provider_name = "Groq"
                 if is_provider_quota_error(exc):
                     disable_provider_for_run("groq")
                     print(
@@ -291,6 +293,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
             return SimpleNamespace(text=response.text, provider="gemini")
         except Exception as exc:
             last_provider_error = exc
+            last_provider_name = "Google Gemini"
             disable_provider_for_run("gemini")
             print(
                 f"Gemini unavailable after trying its saved key(s) ({type(exc).__name__}); "
@@ -329,6 +332,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
         except Exception as exc:
             disable_provider_for_run("openrouter")
             last_provider_error = exc
+            last_provider_name = "OpenRouter"
             print(
                 f"OpenRouter unavailable ({type(exc).__name__}); "
                 "moving to Cloudflare Workers AI if configured.",
@@ -363,6 +367,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
         except Exception as exc:
             disable_provider_for_run("cloudflare_ai")
             last_provider_error = exc
+            last_provider_name = "Cloudflare Workers AI"
             print(
                 f"Cloudflare Workers AI unavailable ({type(exc).__name__}); "
                 "moving to Z.AI if configured.",
@@ -396,6 +401,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
         except Exception as exc:
             disable_provider_for_run("zai")
             last_provider_error = exc
+            last_provider_name = "Z.AI"
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 
     if not (
@@ -406,6 +412,17 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
             "Connect and verify at least one AI provider: Groq, Google Gemini, "
             "OpenRouter, Cloudflare Workers AI, or Z.AI."
         )
+    error_type = type(last_provider_error).__name__ if last_provider_error is not None else "NoProviderResponse"
+    write_generation_activity(
+        "providers_exhausted",
+        section_number=section_number,
+        attempt=section_attempt,
+        provider=last_provider_name,
+        message=(
+            f"All configured AI providers failed while generating section {section_number or '?'}. "
+            f"Last failed provider: {last_provider_name or 'unknown'} ({error_type})."
+        ),
+    )
     raise RuntimeError(
         "All configured AI providers failed for this script section. "
         "Check provider quotas, API keys, and connection status."
