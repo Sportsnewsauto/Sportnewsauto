@@ -600,6 +600,15 @@ def workspace_kokoro_voice(settings: dict[str, Any], workspace_plan: str) -> str
     return voice
 
 
+def workspace_podcast_identity(settings: dict[str, Any]) -> tuple[str, str]:
+    """Return this workspace's podcast identity, using neutral values only when unset."""
+    raw_name = settings.get("podcast_name")
+    raw_category = settings.get("category")
+    podcast_name = raw_name.strip() if isinstance(raw_name, str) else ""
+    podcast_category = raw_category.strip() if isinstance(raw_category, str) else ""
+    return podcast_name or "My Podcast", podcast_category or "General"
+
+
 def build_workspace_process_env(
     base_env: dict[str, str],
     *,
@@ -640,6 +649,8 @@ def build_workspace_process_env(
     cloudflare_account_for_run = cloudflare_ai_account_id if "cloudflare_ai" in verified_providers else ""
     zai_for_run = zai_key if "zai" in verified_providers else ""
 
+    podcast_name, podcast_category = workspace_podcast_identity(settings)
+
     env.update({
         "GROQ_API_KEY": groq_for_run,
         "GEMINI_API_KEY": gemini_for_run,
@@ -650,9 +661,9 @@ def build_workspace_process_env(
         "ZAI_API_KEY": zai_for_run,
         "GROQ_TEXT_MODEL": "openai/gpt-oss-120b",
         "GEMINI_TEXT_MODEL": "gemini-3.5-flash-lite",
-        "PODCAST_NAME": str(settings.get("podcast_name") or "Sports News Podcast"),
+        "PODCAST_NAME": podcast_name,
         "PODCAST_DESCRIPTION": str(settings.get("podcast_description") or ""),
-        "PODCAST_CATEGORY": str(settings.get("category") or "Sports"),
+        "PODCAST_CATEGORY": podcast_category,
         "PODCAST_LANGUAGE": str(settings.get("language") or "en"),
         "PODCAST_COUNTRY": str(settings.get("country") or "KE"),
         "SPREAKER_ACCESS_TOKEN": spreaker_token,
