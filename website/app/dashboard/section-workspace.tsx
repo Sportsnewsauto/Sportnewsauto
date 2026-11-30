@@ -24,9 +24,9 @@ type WorkspaceSettings = {
 };
 
 const defaultSettings: WorkspaceSettings = {
-  podcast_name: "My Sports Podcast",
+  podcast_name: "My Podcast",
   podcast_description: "",
-  category: "Sports",
+  category: "General",
   language: "en",
   country: "KE",
   spreaker_show_id: "",
@@ -384,38 +384,87 @@ function WorkspaceProfile() {
   const supabase = useMemo(() => createClient(), []);
   const [name, setName] = useState("My Podcast Workspace");
   const [timezone, setTimezone] = useState("Africa/Nairobi");
+  const [podcastName, setPodcastName] = useState("My Podcast");
+  const [podcastDescription, setPodcastDescription] = useState("");
+  const [category, setCategory] = useState("General");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+
   useEffect(() => {
     let active = true;
-    void supabase.from("workspaces").select("name,timezone").maybeSingle().then(({ data, error }) => {
+    async function load() {
+      const [{ data: workspace, error: workspaceError }, { data: podcastSettings, error: settingsError }] = await Promise.all([
+        supabase.from("workspaces").select("name,timezone").maybeSingle(),
+        supabase.from("workspace_settings").select("podcast_name,podcast_description,category").maybeSingle(),
+      ]);
       if (!active) return;
-      if (error) setError(error.message);
-      if (data) { setName(data.name); setTimezone(data.timezone); }
+      if (workspaceError) setError(workspaceError.message);
+      if (settingsError) setError(settingsError.message);
+      if (workspace) {
+        setName(workspace.name || "My Podcast Workspace");
+        setTimezone(workspace.timezone || "Africa/Nairobi");
+      }
+      if (podcastSettings) {
+        setPodcastName(typeof podcastSettings.podcast_name === "string" && podcastSettings.podcast_name.trim()
+          ? podcastSettings.podcast_name : "My Podcast");
+        setPodcastDescription(typeof podcastSettings.podcast_description === "string"
+          ? podcastSettings.podcast_description : "");
+        setCategory(typeof podcastSettings.category === "string" && podcastSettings.category.trim()
+          ? podcastSettings.category : "General");
+      }
       setLoading(false);
-    });
+    }
+    void load();
     return () => { active = false; };
   }, [supabase]);
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true); setError(""); setNotice("");
+    setSaving(true);
+    setError("");
+    setNotice("");
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) {
       setError("Please sign in again.");
       setSaving(false);
       return;
     }
-    const { error } = await supabase.from("workspaces").update({ name, timezone, updated_at: new Date().toISOString() }).eq("owner_id", user.id);
-    if (error) setError(error.message);
-    else setNotice("Workspace details saved.");
+
+    const [{ error: workspaceError }, { error: settingsError }] = await Promise.all([
+      supabase.from("workspaces")
+        .update({ name: name.trim(), timezone: timezone.trim(), updated_at: new Date().toISOString() })
+        .eq("owner_id", user.id),
+      supabase.from("workspace_settings").upsert(
+        {
+          owner_id: user.id,
+          podcast_name: podcastName.trim(),
+          podcast_description: podcastDescription.trim(),
+          category: category.trim() || "General",
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "owner_id" },
+      ),
+    ]);
+
+    const errors = [
+      workspaceError ? `Workspace details: ${workspaceError.message}` : "",
+      settingsError ? `Podcast identity: ${settingsError.message}` : "",
+    ].filter(Boolean);
+    if (errors.length) setError(errors.join(" "));
+    else setNotice("Workspace and podcast identity saved.");
     setSaving(false);
   }
+
   return <section className="dash-main">
-    <div className="dash-top"><div><p className="section-kicker">ACCOUNT</p><h1>Workspace Settings</h1><p>Change your workspace name and timezone.</p></div></div>
+    <div className="dash-top"><div><p className="section-kicker">ACCOUNT</p><h1>Workspace Settings</h1><p>Set your workspace details and the podcast identity used by your AI scripts.</p></div></div>
     <form className="panel section-form" onSubmit={save}>
       <label>Workspace name<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} /></label>
+      <label>Podcast name<input required maxLength={120} value={podcastName} onChange={e => setPodcastName(e.target.value)} /></label>
+      <label>Podcast category<input required maxLength={80} placeholder="General, Sports, History, Finance…" value={category} onChange={e => setCategory(e.target.value)} /></label>
+      <label>Podcast description<textarea maxLength={1000} rows={4} value={podcastDescription} onChange={e => setPodcastDescription(e.target.value)} /></label>
+      <p className="microcopy">The podcast name, description and category are sent to the AI for this workspace only. New or unconfigured podcasts default to My Podcast and General.</p>
       <label>Timezone<input required value={timezone} onChange={e => setTimezone(e.target.value)} /></label>
       {error && <Notice error>{error}</Notice>}{notice && <Notice>{notice}</Notice>}
       <button className="btn btn-primary" disabled={loading || saving}>{saving ? "Saving…" : "Save workspace"}</button>
