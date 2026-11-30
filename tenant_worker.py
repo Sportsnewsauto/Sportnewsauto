@@ -1376,7 +1376,7 @@ def process_queued_jobs(db: SupabaseRest, worker_id: str):
 
                     used_30_days = rolling_episode_count(db, owner_id, current)
                     if used_30_days >= monthly_limit:
-                        mark_job(db, job_id, f"Rolling 30-day episode allowance reached ({used_30_days}/{monthly_limit}).")
+                        mark_job(db, job_id, "cancelled", f"Rolling 30-day episode allowance reached ({used_30_days}/{monthly_limit}).")
                         print(f"[{owner_id}] Cancelled queued job {job_id}: 30-day episode allowance reached ({used_30_days}/{monthly_limit}).", flush=True)
                         continue
 
