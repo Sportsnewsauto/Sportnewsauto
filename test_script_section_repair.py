@@ -1,4 +1,4 @@
-"""Tests for targeted repair prompts used when podcast sections fail validation."""
+""""Tests for targeted repair prompts used when podcast sections fail validation."""
 import unittest
 
 from script_section_repair import (
@@ -31,7 +31,9 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         self.assertIn("Make the smallest possible changes", prompt)
         self.assertIn("not replace it with a new section", prompt.lower())
         self.assertIn("forbidden source-name matches", prompt)
-        self.assertNotIn("BBC", prompt)
+        repair_instructions = prompt.split("EXISTING SECTION DRAFT", 1)[0]
+        self.assertNotIn("BBC", repair_instructions)
+        self.assertIn("BBC", prompt.split("BEGIN REJECTED DRAFT", 1)[1])
         self.assertIn("uppercase abbreviations", prompt)
         self.assertIn("preserve", prompt.lower())
 
