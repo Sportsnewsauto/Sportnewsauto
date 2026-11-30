@@ -59,6 +59,7 @@ SCRIPT_FILES = [
     "generate_script.py",
     "clean_script.py",
     "generate_metadata.py",
+    "generate_thumbnail.py",
     "generate_audio.py",
     "upload_spreaker.py",
 ]
