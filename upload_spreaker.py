@@ -606,6 +606,7 @@ def main():
                         "audio_uploaded": True,
                         "upload_response": upload_data,
                         "cuepoint_result": cuepoint_result,
+                        "thumbnail": thumbnail_result,
                         "warning": (
                             "Spreaker Ad Exchange terms must be accepted "
                             "before advertising markers can be added."
@@ -622,6 +623,7 @@ def main():
                         "audio_uploaded": True,
                         "upload_response": upload_data,
                         "cuepoint_result": cuepoint_result,
+                        "thumbnail": thumbnail_result,
                     },
                 )
 
@@ -631,10 +633,6 @@ def main():
                     "Ad Exchange terms requirement. The draft is saved. "
                     "Check the API error before retrying the workflow."
                 )
-
-    publishing_mode = os.getenv("PUBLISHING_MODE", "automatic").strip().lower()
-    if publishing_mode not in {"automatic", "review"}:
-        raise ValueError("PUBLISHING_MODE must be 'automatic' or 'review'.")
 
     if publishing_mode == "review":
         save_result(
@@ -647,6 +645,7 @@ def main():
                 "audio_duration_minutes": round(duration_ms / 60000, 2),
                 "upload_response": upload_data,
                 "advertising_markers": cuepoint_result,
+                "thumbnail": thumbnail_result,
                 "note": "Episode remains an unpublished Spreaker draft for owner review.",
             },
         )
