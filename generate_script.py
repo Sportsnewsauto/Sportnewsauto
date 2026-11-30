@@ -757,7 +757,7 @@ def generate_section(
         publication_mentions = find_publication_mentions(repair_draft, publication_terms)
         acronyms = re.findall(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", repair_draft)
         current_prompt = build_section_repair_prompt(
-            section_instructions=section_prompt,
+            section_instructions="Make only the requested correction to the rejected narration. Preserve everything else.",
             rejected_draft=repair_draft,
             validation_problems=problems,
             previous_provider=provider_name,
