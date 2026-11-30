@@ -7,7 +7,7 @@ type Provider = "spreaker" | "groq" | "gemini" | "openrouter" | "cloudflare_ai" 
 type Connection = { provider: Provider; status: string; masked_suffix: string; updated_at: string; has_backup_key?: boolean };
 type SpreakerShow = { show_id: string; title: string; site_url: string };
 
-const providerInfo: Record<Provider, { title: string; description: string; placeholder: string; keyUrl: string; keyLinkLabel: string }> = {
+const providerInfo: Record<Provider, { title: string; description: string; placeholder: string; keyUrl?: string; keyLinkLabel?: string }> = {
   spreaker: { title: "Spreaker", description: "Connect your Spreaker account using secure OAuth, then choose the show for this workspace.", placeholder: "Optional legacy access-token fallback" },
   groq: { title: "Groq", description: "API key used for episode script and metadata generation.", placeholder: "Paste your Groq API key", keyUrl: "https://console.groq.com/keys", keyLinkLabel: "Get Groq API key ↗" },
   gemini: { title: "Google Gemini", description: "Primary and optional backup API keys for script and metadata generation. Podcasti rotates to the backup when the primary key reaches quota or is rejected.", placeholder: "Paste your primary Gemini API key", keyUrl: "https://aistudio.google.com/api-keys", keyLinkLabel: "Get Gemini API key ↗" },
