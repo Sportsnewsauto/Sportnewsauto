@@ -161,9 +161,8 @@ def repair_publication_mentions_locally(
     """Neutralize configured publication attributions locally, editing only affected sentences.
 
     This avoids spending another model request on a deterministic policy check.
-    Unrecognized sentence structures retain a generic "the report" reference;
-    the caller still validates the complete narration and can request AI repair
-    for any remaining issue.
+    Unrecognized sentence structures retain a generic report reference; the
+    caller always validates the complete narration after cleanup.
     """
     if not isinstance(draft, str) or not draft.strip() or not publication_terms:
         return draft
@@ -190,66 +189,75 @@ def repair_publication_mentions_locally(
 
         for term in terms:
             name = re.escape(term)
-            name_with_article = rf"(?:the\\s+)?{name}"
+            named_source = rf"(?:the\s+)?{name}"
 
-            # Remove explicit lead-ins such as "according to [outlet]" or
-            # "reported by [outlet]" while preserving the factual clause.
+            # Remove source phrases that introduce the sentence or appear as
+            # an appended attribution.
             sentence = re.sub(
-                rf"\\b(?:according to|as reported by|reported by|published by|via)\\s+"
-                rf"{name_with_article}\\b[,;:]?\\s*",
+                rf"\b(?:according to|as reported by|reported by|published by|via)\s+"
+                rf"{named_source}\b[,;:]?\s*",
+                "",
+                sentence,
+                flags=re.IGNORECASE,
+            )
+            sentence = re.sub(
+                rf",\s*(?:according to|as reported by|reported by|published by|via)\s+"
+                rf"{named_source}\b[,;:]?",
                 "",
                 sentence,
                 flags=re.IGNORECASE,
             )
 
-            # Drop a trailing attribution tag: "... , [outlet] reported."
-            sentence = re.sub(
-                rf"\\s*,\\s*{name_with_article}\\s+(?:{reporting_verbs})"
-                rf"\\s*(?P<punct>[.!?])?([\\\"')\\]]*)$",
-                lambda match: (match.group("punct") or "") + match.group(2),
-                sentence,
-                flags=re.IGNORECASE,
-            )
-
-            # Replace a publication used as the reporting subject with a
-            # neutral report attribution, preserving the rest of the sentence.
+            # Replace a source used as the grammatical subject with a neutral
+            # report attribution, preserving the reported fact.
             def neutral_subject(match):
-                replacement = "The report says" if match.group(0)[:1].isupper() else "the report says"
                 verb = match.group("verb").casefold()
-                if verb in {"stated", "states", "confirmed", "confirms", "announced", "announces", "revealed", "reveals"}:
+                replacement = "The report says" if match.group(0)[:1].isupper() else "the report says"
+                if verb in {
+                    "stated", "states", "confirmed", "confirms",
+                    "announced", "announces", "revealed", "reveals",
+                }:
                     replacement = "The report states" if replacement.startswith("The") else "the report states"
                 return replacement
 
             sentence = re.sub(
-                rf"\\b{ name_with_article }\\s+(?P<verb>{reporting_verbs})\\b",
+                rf"\b{named_source}\s+(?P<verb>{reporting_verbs})\b",
                 neutral_subject,
                 sentence,
                 flags=re.IGNORECASE,
             )
 
-            # Drop simple source labels and parenthetical source credits.
+            # Remove trailing tags such as ", [source] reported."
             sentence = re.sub(
-                rf"\\(\\s*(?:source\\s*:?\\s*)?{name_with_article}\\s*\\)",
+                rf",\s*{named_source}\s+(?:{reporting_verbs})\s*(?P<punct>[.!?])?([\"')\]]*)$",
+                lambda match: (match.group("punct") or "") + match.group(2),
+                sentence,
+                flags=re.IGNORECASE,
+            )
+
+            # Remove parenthetical source labels.
+            sentence = re.sub(
+                rf"\(\s*(?:source\s*:?\s*)?{named_source}\s*\)",
                 "",
                 sentence,
                 flags=re.IGNORECASE,
             )
 
-            # Any remaining exact name becomes a generic, non-identifying report reference.
+            # Neutralize any remaining exact match without inventing a new source.
             sentence = re.sub(
-                rf"\\b{ name_with_article }\\b",
+                rf"\b{named_source}\b",
                 lambda match: "The report" if match.group(0)[:1].isupper() else "the report",
                 sentence,
                 flags=re.IGNORECASE,
             )
 
         if sentence != original_sentence:
-            sentence = re.sub(r"[ \\t]{2,}", " ", sentence)
-            sentence = re.sub(r"\\s+([,;:.!?])", r"\\1", sentence)
-            sentence = re.sub(r"[,;:]([.!?])", r"\\1", sentence)
-            sentence = re.sub(r"\\(\\s*\\)", "", sentence)
-            sentence = re.sub(r"^\\s*[,;:]\\s*", "", sentence)
-            sentence = re.sub(r"([.!?]\\s+)([a-z])", lambda match: match.group(1) + match.group(2).upper(), sentence)
+            sentence = re.sub(r"[ \t]{2,}", " ", sentence)
+            sentence = re.sub(r"\s+([,;:.!?])", r"\1", sentence)
+            sentence = re.sub(r"[,;:]+([.!?])", r"\1", sentence)
+            sentence = re.sub(r"\(\s*\)", "", sentence)
+            sentence = re.sub(r"^\s*[,;:]\s*", "", sentence)
+            sentence = re.sub(r",\s*([.!?])", r"\1", sentence)
             sentence = sentence.strip()
 
         repaired_parts.append(sentence)
