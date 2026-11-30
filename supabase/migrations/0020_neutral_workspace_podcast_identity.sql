@@ -9,10 +9,9 @@ alter table public.workspace_settings
 
 update public.workspace_settings
 set podcast_name = 'My Podcast',
-    category = 'General',
+    category = case when category = 'Sports' then 'General' else category end,
     updated_at = now()
-where podcast_name = 'My Sports Podcast'
-  and category = 'Sports';
+where podcast_name = 'My Sports Podcast';
 
 update public.workspace_settings
 set podcast_name = 'My Podcast',
