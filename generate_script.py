@@ -14,7 +14,11 @@ from google import genai
 from google.genai import types
 
 from podcast_policy import find_publication_mentions, load_publication_terms
-from script_section_repair import build_section_repair_prompt
+from script_section_repair import (
+    build_section_repair_prompt,
+    is_numbers_only_repair,
+    number_only_repair_preserves_text,
+)
 from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
@@ -658,6 +662,8 @@ def generate_section(
 
     label = "conclusion" if is_conclusion else "section"
     attempt = 0
+    number_repair_anchor = None
+    number_repair_problems = []
 
     while True:
         attempt += 1
@@ -697,7 +703,19 @@ def generate_section(
             )
             raise
 
-        problems = validate_narration(narration, publication_terms)
+        if number_repair_anchor is not None:
+            if number_only_repair_preserves_text(number_repair_anchor, narration):
+                problems = validate_narration(narration, publication_terms)
+            else:
+                # Reject a repair that rewrites any non-numeric text. Keep asking
+                # against the original accepted draft, not the altered response.
+                problems = list(number_repair_problems)
+        else:
+            problems = validate_narration(narration, publication_terms)
+            if is_numbers_only_repair(problems):
+                number_repair_anchor = narration
+                number_repair_problems = list(problems)
+
         if not problems:
             print(
                 f"Section {section_number}: "
@@ -735,11 +753,12 @@ def generate_section(
                 f"after {MAX_SECTION_ATTEMPTS} attempts: {', '.join(problems)}"
             )
 
-        publication_mentions = find_publication_mentions(narration, publication_terms)
-        acronyms = re.findall(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", narration)
+        repair_draft = number_repair_anchor or narration
+        publication_mentions = find_publication_mentions(repair_draft, publication_terms)
+        acronyms = re.findall(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", repair_draft)
         current_prompt = build_section_repair_prompt(
             section_instructions=section_prompt,
-            rejected_draft=narration,
+            rejected_draft=repair_draft,
             validation_problems=problems,
             previous_provider=provider_name,
             publication_mentions=publication_mentions,
