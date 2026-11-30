@@ -220,11 +220,11 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         )
 
     def test_local_source_cleanup_does_not_change_unaffected_sentences(self):
-        original = "The New York Post reported the arrest. The court date remains unknown."
+        original = "The New York Post reported that the arrest occurred. The court date remains unknown."
         repaired = repair_publication_mentions_locally(original, ["New York Post"])
         self.assertEqual(
             repaired,
-            "The report says the arrest. The court date remains unknown.",
+            "The report says that the arrest occurred. The court date remains unknown.",
         )
 
 
