@@ -235,3 +235,19 @@ h1{font-size:clamp(42px,5.4vw,64px);line-height:1.06;margin:20px 0}
   .spreaker-credentials-grid{grid-template-columns:1fr}
   .spreaker-token-field{grid-column:auto}
 }
+
+/* RSS feed file import */
+.feed-import-panel{display:grid;gap:12px}
+.feed-import-panel h2{margin-bottom:0}
+.feed-import-upload{display:grid;gap:8px;max-width:520px;font-size:13px;font-weight:700}
+.feed-import-upload input{width:100%;padding:11px 12px;border:1px dashed #b9c7d9;border-radius:10px;background:#f8fafd;font:inherit;font-size:13px;color:var(--ink)}
+.feed-import-list{max-height:300px;overflow:auto}
+.feed-import-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+.feed-import-choice{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1;font-size:12px;font-weight:500}
+.feed-import-choice input{width:16px;height:16px;flex:0 0 auto;margin:2px 0 0;accent-color:var(--blue)}
+.feed-import-url{min-width:0;overflow-wrap:anywhere;color:var(--ink);line-height:1.5}
+@media(max-width:560px){
+  .feed-import-row{align-items:flex-start;flex-direction:column}
+  .feed-import-row>.pill,.feed-import-row>.status-muted{margin-left:26px}
+}
+
