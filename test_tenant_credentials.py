@@ -55,6 +55,42 @@ def encrypted_raw_row(provider: str, value: str) -> dict[str, str]:
 
 
 class CredentialIsolationTests(unittest.TestCase):
+    def test_workspace_podcast_identity_preserves_each_workspaces_saved_values(self):
+        env = tenant_worker.build_workspace_process_env(
+            {"PATH": "/usr/bin"},
+            settings={
+                "podcast_name": "History After Dark",
+                "podcast_description": "Stories from the past",
+                "category": "History",
+            },
+            groq_key="customer-groq-key",
+            gemini_key="",
+            verified_providers={"groq"},
+            spreaker_token="customer-spreaker-token",
+            show_id="show-history",
+            ad_slots=[],
+        )
+
+        self.assertEqual(env["PODCAST_NAME"], "History After Dark")
+        self.assertEqual(env["PODCAST_DESCRIPTION"], "Stories from the past")
+        self.assertEqual(env["PODCAST_CATEGORY"], "History")
+
+    def test_workspace_podcast_identity_uses_neutral_defaults_when_unset_or_blank(self):
+        for settings in ({}, {"podcast_name": "  ", "category": ""}):
+            env = tenant_worker.build_workspace_process_env(
+                {"PATH": "/usr/bin"},
+                settings=settings,
+                groq_key="customer-groq-key",
+                gemini_key="",
+                verified_providers={"groq"},
+                spreaker_token="customer-spreaker-token",
+                show_id="show-general",
+                ad_slots=[],
+            )
+
+            self.assertEqual(env["PODCAST_NAME"], "My Podcast")
+            self.assertEqual(env["PODCAST_CATEGORY"], "General")
+
     def test_admin_only_kokoro_voices_are_blocked_for_customer_workspaces(self):
         for reserved_voice in ("af_heart", "am_michael"):
             env = tenant_worker.build_workspace_process_env(
