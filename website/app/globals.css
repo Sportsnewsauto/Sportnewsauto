@@ -251,3 +251,8 @@ h1{font-size:clamp(42px,5.4vw,64px);line-height:1.06;margin:20px 0}
   .feed-import-row>.pill,.feed-import-row>.status-muted{margin-left:26px}
 }
 
+/* Direct links to create provider API credentials */
+.provider-key-link{display:inline-flex;align-items:center;gap:5px;margin-top:8px;color:var(--blue);font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.provider-key-link:hover{opacity:.78}
+.provider-key-link:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:3px}
+
