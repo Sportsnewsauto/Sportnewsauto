@@ -15,6 +15,9 @@ OUTPUT_DIR = ROOT / "output" / "episode"
 AUDIO_FILE = OUTPUT_DIR / "podcast.wav"
 METADATA_FILE = OUTPUT_DIR / "youtube_metadata.json"
 RESULT_FILE = OUTPUT_DIR / "spreaker_upload.json"
+THUMBNAIL_FILE = OUTPUT_DIR / "thumbnail.jpg"
+THUMBNAIL_INFO_FILE = OUTPUT_DIR / "thumbnail.json"
+MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024
 
 API_BASE = "https://api.spreaker.com/v2"
 
@@ -228,6 +231,57 @@ def add_ad_cuepoints(episode_id, headers, duration_ms):
     }
 
 
+
+def upload_episode_thumbnail(episode_id, headers):
+    """Attach the generated cover. Image failures must not invalidate audio."""
+    if not THUMBNAIL_FILE.exists() or THUMBNAIL_FILE.stat().st_size == 0:
+        return {"success": False, "error": "Generated thumbnail file is missing or empty."}
+    if THUMBNAIL_FILE.stat().st_size > MAX_THUMBNAIL_BYTES:
+        return {"success": False, "error": "Thumbnail exceeds Spreaker's 5 MB image limit."}
+
+    try:
+        from PIL import Image
+        with Image.open(THUMBNAIL_FILE) as image:
+            image.verify()
+        with Image.open(THUMBNAIL_FILE) as image:
+            width, height = image.size
+            image_format = image.format
+        if width < 400 or height < 400:
+            return {"success": False, "error": "Thumbnail is below Spreaker's 400x400 minimum size."}
+        if image_format not in {"JPEG", "PNG"}:
+            return {"success": False, "error": "Thumbnail must be a JPEG or PNG image."}
+
+        with THUMBNAIL_FILE.open("rb") as image_file:
+            response = requests.post(
+                f"{API_BASE}/episodes/{episode_id}",
+                headers=headers,
+                files={"image_file": (THUMBNAIL_FILE.name, image_file, "image/jpeg" if image_format == "JPEG" else "image/png")},
+                timeout=(30, 120),
+            )
+        if not response.ok:
+            return {"success": False, "http_status": response.status_code, "error": response.text[:1500]}
+        try:
+            response_data = response.json()
+        except ValueError:
+            response_data = {"raw_response": response.text[:500]}
+        try:
+            generation_info = json.loads(THUMBNAIL_INFO_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            generation_info = {}
+        print(f"Episode thumbnail uploaded to Spreaker ({width}x{height}, {THUMBNAIL_FILE.stat().st_size / 1024:.0f} KB).", flush=True)
+        return {
+            "success": True,
+            "width": width,
+            "height": height,
+            "size_bytes": THUMBNAIL_FILE.stat().st_size,
+            "generation": generation_info,
+            "response": response_data,
+        }
+    except Exception as exc:
+        print(f"WARNING: Episode audio is safe; thumbnail upload failed ({type(exc).__name__}).", file=sys.stderr, flush=True)
+        return {"success": False, "error": f"{type(exc).__name__}: {str(exc)[:500]}"}
+
+
 def resolve_spreaker_show_id(token, headers):
     """
     Resolve the user's editable Spreaker show when SPREAKER_SHOW_ID
@@ -393,7 +447,14 @@ def main():
         f"Audio duration: {duration_ms / 60000:.2f} minutes",
         flush=True,
     )
-    print("Publishing mode: AUTOMATIC, publish immediately after upload", flush=True)
+    publishing_mode = os.getenv("PUBLISHING_MODE", "automatic").strip().lower()
+    if publishing_mode not in {"automatic", "review"}:
+        raise ValueError("PUBLISHING_MODE must be 'automatic' or 'review'.")
+    print(
+        "Publishing mode: REVIEW, leave episode as a draft" if publishing_mode == "review"
+        else "Publishing mode: AUTOMATIC, publish immediately after upload",
+        flush=True,
+    )
     print("=" * 55, flush=True)
 
     # STEP 1: Create a Spreaker draft for upload and metadata.
@@ -496,7 +557,17 @@ def main():
         flush=True,
     )
 
-    # STEP 3: Add automatic advertising markers.
+    # STEP 3: Upload the thumbnail separately. Image errors do not discard audio.
+    thumbnail_result = upload_episode_thumbnail(episode_id, headers)
+    if not thumbnail_result.get("success"):
+        print(
+            "WARNING: Spreaker did not accept the episode thumbnail: "
+            + str(thumbnail_result.get("error", "unknown image upload error")),
+            file=sys.stderr,
+            flush=True,
+        )
+
+    # STEP 4: Add automatic advertising markers.
     cuepoint_result = add_ad_cuepoints(
         episode_id=episode_id,
         headers=headers,
@@ -605,6 +676,7 @@ def main():
                 "http_status": publish_response.status_code,
                 "error": publish_response.text[:1500],
                 "advertising_markers": cuepoint_result,
+                "thumbnail": thumbnail_result,
             },
         )
         raise RuntimeError(
@@ -634,6 +706,7 @@ def main():
             "publish_response": publish_data,
             "published_at_utc": published_at,
             "advertising_markers": cuepoint_result,
+            "thumbnail": thumbnail_result,
         },
     )
 
