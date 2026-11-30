@@ -3,6 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
+type GenerationActivity = {
+  phase?: string | null;
+  section_number?: number | null;
+  attempt?: number | null;
+  provider?: string | null;
+  message: string;
+  updated_at?: string | null;
+};
+
 type ManualJob = {
   id: string;
   status: "queued" | "processing" | "completed" | "failed" | "cancelled";
@@ -10,6 +19,7 @@ type ManualJob = {
   updated_at?: string;
   free_trial?: boolean;
   source?: string;
+  activity?: GenerationActivity | null;
 };
 
 function statusText(job: ManualJob | null): string {
@@ -21,10 +31,12 @@ function statusText(job: ManualJob | null): string {
       : "Queued — the worker will pick it up shortly.";
   }
   if (job.status === "processing") {
+    if (job.activity?.message) return job.activity.message;
     return scheduled
       ? "Your scheduled episode is currently being generated. Podcasti will not start a second episode for this workspace."
       : "Your episode is being generated and prepared for Spreaker.";
   }
+  if (job.status === "queued" && job.activity?.message) return job.activity.message;
   if (job.status === "completed") return "Your episode has been generated. Open Episodes to review or listen.";
   if (job.status === "cancelled") return "This run was cancelled because an allowance was reached.";
   return "The run failed. Check your RSS feed and verified API Connections, then try again.";
