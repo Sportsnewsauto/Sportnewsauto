@@ -1,6 +1,7 @@
 """Build targeted AI repair prompts for rejected podcast narration sections."""
 from __future__ import annotations
 
+import json
 import re
 
 
@@ -129,3 +130,211 @@ EXISTING SECTION DRAFT — PRESERVE AND REPAIR THIS TEXT
 {rejected_draft}
 --------------------- END REJECTED DRAFT ---------------------
 """;
+
+
+# Sentence-scoped repairs keep valid narration outside the AI's edit boundary.
+_SENTENCE_BOUNDARY = re.compile(r"[.!?][\"')\]]*\s+|\n+")
+_REPAIR_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])")
+_REPAIR_DOTTED_INITIALS = re.compile(r"\b(?:[A-Z]\.){2,}")
+_REPAIR_DOTTED_COUNTRY = re.compile(r"\b(?:U\.S\.|U\.N\.|E\.U\.|U\.K\.)\b", re.IGNORECASE)
+
+
+def _sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Return sentence spans without consuming the whitespace between sentences."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for match in _SENTENCE_BOUNDARY.finditer(text):
+        boundary = match.group(0)
+        end = match.start() + len(boundary.rstrip())
+        if end > start and text[start:end].strip():
+            spans.append((start, end))
+        start = match.end()
+    if start < len(text) and text[start:].strip():
+        spans.append((start, len(text)))
+    return spans
+
+
+def find_sentence_repair_targets(
+    draft: str,
+    validation_problems: list[str] | tuple[str, ...],
+    publication_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> list[dict[str, object]]:
+    """Find only sentences containing the currently reported validation failures.
+
+    Configured publication/feed names are masked in the prompt so the repair
+    model can see exactly where an attribution must be removed without being
+    invited to repeat the forbidden name.
+    """
+    if not isinstance(draft, str) or not draft.strip():
+        return []
+
+    problems = [str(item).casefold() for item in validation_problems]
+    needs_publication = any("publication" in item or "source-feed" in item for item in problems)
+    needs_acronym = any("acronym" in item or "initialism" in item for item in problems)
+    needs_dotted = any("dotted" in item or "abbreviation" in item for item in problems)
+    needs_numbers = any("numeric digits" in item or "number wording" in item for item in problems)
+
+    terms = []
+    if needs_publication and publication_terms:
+        terms = sorted(
+            {str(term).strip() for term in publication_terms if str(term).strip()},
+            key=lambda item: (-len(item), item.casefold()),
+        )
+
+    targets: list[dict[str, object]] = []
+    for start, end in _sentence_spans(draft):
+        sentence = draft[start:end]
+        local_publication_spans: list[tuple[int, int]] = []
+        if terms:
+            for term in terms:
+                pattern = re.compile(
+                    r"(?<![\w])" + re.escape(term) + r"(?![\w])",
+                    re.IGNORECASE,
+                )
+                for match in pattern.finditer(sentence):
+                    candidate = match.span()
+                    if any(candidate[0] < right and left < candidate[1]
+                           for left, right in local_publication_spans):
+                        continue
+                    local_publication_spans.append(candidate)
+
+        local_publication_spans.sort()
+        has_acronym = needs_acronym and bool(_REPAIR_ACRONYM.search(sentence))
+        has_dotted = needs_dotted and bool(
+            _REPAIR_DOTTED_INITIALS.search(sentence)
+            or _REPAIR_DOTTED_COUNTRY.search(sentence)
+        )
+        has_numbers = needs_numbers and bool(re.search(r"\d", sentence))
+        if not (local_publication_spans or has_acronym or has_dotted or has_numbers):
+            continue
+
+        masked_sentence = sentence
+        for left, right in reversed(local_publication_spans):
+            masked_sentence = (
+                masked_sentence[:left]
+                + "[external source name removed]"
+                + masked_sentence[right:]
+            )
+
+        target_issues = []
+        if local_publication_spans:
+            target_issues.append("external publication or source-feed attribution")
+        if has_acronym or has_dotted:
+            target_issues.append("uppercase abbreviation or initialism")
+        if has_numbers:
+            target_issues.append("numeric wording")
+
+        targets.append({
+            "start": start,
+            "end": end,
+            "original": sentence,
+            "prompt_text": masked_sentence,
+            "issues": target_issues,
+        })
+
+    return targets
+
+
+def build_sentence_repair_prompt(
+    *,
+    targets: list[dict[str, object]],
+    validation_problems: list[str] | tuple[str, ...],
+    previous_provider: str | None = None,
+) -> str:
+    """Ask the next provider to repair only the identified sentence(s)."""
+    if not targets:
+        raise ValueError("At least one failing sentence is required.")
+
+    sections = []
+    for index, target in enumerate(targets, start=1):
+        sentence = str(target.get("prompt_text", "")).strip()
+        issues = ", ".join(str(item) for item in target.get("issues", []))
+        if not sentence:
+            raise ValueError("A repair target cannot be empty.")
+        sections.append(f"SENTENCE {index} — detected issue(s): {issues}\n{sentence}\nEND SENTENCE {index}")
+
+    problem_lines = "\n".join(f"- {str(item).strip()}" for item in validation_problems if str(item).strip())
+    provider = previous_provider or "the previous AI provider"
+    return f"""You are Podcasti's surgical copy editor. This is NOT a section rewrite.
+
+The previous provider ({provider}) returned a narration draft with the validation failures listed below.
+Only the numbered sentence(s) below failed. The application will preserve every other sentence byte-for-byte.
+
+VALIDATION FAILURES
+{problem_lines}
+
+YOUR TASK
+- Correct only the issue(s) marked for each supplied sentence.
+- Remove masked external publication/source-feed attributions. Never insert a publication, publisher, outlet, website, news agency, broadcaster, journalist, or source name.
+- Expand uppercase abbreviations and initialisms into natural spoken words when flagged.
+- Convert numeric digits into accurate spoken wording when flagged. Preserve the exact value.
+- Preserve all supported facts and meaning. Do not add any fact, name, statistic, date, source, or claim.
+- Do not rewrite valid wording beyond what is necessary to repair the flagged issue.
+- Keep the original sentence order and return exactly one replacement sentence for each numbered input.
+- Do not add, remove, combine, split, or reorder sentences.
+- Do not include analysis, explanations, markdown fences, or text outside the JSON array.
+
+OUTPUT FORMAT
+Return one valid JSON array containing exactly {len(targets)} strings, in the same order as the input sentences. Each string must contain only its repaired sentence.
+
+SENTENCES TO REPAIR
+{chr(10).join(sections)}
+"""
+
+
+def parse_sentence_repair_response(response: str, expected_count: int) -> list[str]:
+    """Parse the strict JSON sentence list returned by a repair provider."""
+    if not isinstance(response, str) or not response.strip():
+        raise ValueError("The AI returned an empty sentence-repair response.")
+
+    cleaned = response.strip()
+    cleaned = re.sub(r"\A```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```\Z", "", cleaned)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        first = cleaned.find("[")
+        last = cleaned.rfind("]")
+        if first < 0 or last <= first:
+            raise ValueError("The AI did not return a JSON sentence array.") from None
+        try:
+            parsed = json.loads(cleaned[first:last + 1])
+        except json.JSONDecodeError:
+            raise ValueError("The AI returned an invalid JSON sentence array.") from None
+
+    if not isinstance(parsed, list) or len(parsed) != expected_count:
+        raise ValueError("The AI returned the wrong number of repaired sentences.")
+
+    replacements = []
+    for item in parsed:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError("The AI returned an empty or non-text sentence.")
+        sentence = item.strip()
+        if "[external source name removed]" in sentence.casefold():
+            raise ValueError("The AI left an external-source placeholder unrepaired.")
+        replacements.append(sentence)
+    return replacements
+
+
+def apply_sentence_repair_response(
+    original_draft: str,
+    targets: list[dict[str, object]],
+    response: str,
+) -> str:
+    """Splice validated sentence replacements into the original draft only."""
+    replacements = parse_sentence_repair_response(response, len(targets))
+    ordered = sorted(targets, key=lambda item: int(item["start"]))
+    previous_end = -1
+    for target in ordered:
+        start = int(target["start"])
+        end = int(target["end"])
+        if start < 0 or end < start or end > len(original_draft) or start < previous_end:
+            raise ValueError("Repair sentence positions are invalid or overlapping.")
+        previous_end = end
+
+    repaired = original_draft
+    for target, replacement in reversed(list(zip(ordered, replacements))):
+        start = int(target["start"])
+        end = int(target["end"])
+        repaired = repaired[:start] + replacement + repaired[end:]
+    return repaired
