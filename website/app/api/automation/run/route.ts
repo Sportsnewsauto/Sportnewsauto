@@ -12,7 +12,16 @@ export async function GET() {
     return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
   }
 
-  const [jobResult, freeEpisodeCountResult, workspaceResult] = await Promise.all([
+  const [activeJobResult, jobResult, freeEpisodeCountResult, workspaceResult] = await Promise.all([
+    supabase
+      .from("publishing_jobs")
+      .select("id,status,created_at,updated_at,payload")
+      .eq("owner_id", user.id)
+      .eq("job_type", "generate_episode")
+      .in("status", ["queued", "processing"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
     supabase
       .from("publishing_jobs")
       .select("id,status,created_at,updated_at,payload")
@@ -34,7 +43,7 @@ export async function GET() {
       .maybeSingle(),
   ]);
 
-  if (jobResult.error || freeEpisodeCountResult.error || workspaceResult.error || !workspaceResult.data) {
+  if (activeJobResult.error || jobResult.error || freeEpisodeCountResult.error || workspaceResult.error || !workspaceResult.data) {
     return NextResponse.json({ error: "Could not load your automation status. Refresh the dashboard." }, { status: 503 });
   }
 
@@ -48,8 +57,12 @@ export async function GET() {
     expiry > Date.now()
   );
   const used = freeEpisodeCountResult.count ?? 0;
-  const payload = jobResult.data?.payload && typeof jobResult.data.payload === "object"
-    ? jobResult.data.payload as Record<string, unknown>
+  // Surface scheduled jobs as well as manual jobs. The database prevents
+  // two generation jobs for one workspace, so the UI must show the same
+  // active job that request_manual_automation_run() will enforce.
+  const currentJob = activeJobResult.data ?? jobResult.data;
+  const payload = currentJob?.payload && typeof currentJob.payload === "object"
+    ? currentJob.payload as Record<string, unknown>
     : {};
 
   return NextResponse.json({
@@ -59,11 +72,12 @@ export async function GET() {
     free_episodes_limit: isPaid ? null : 1,
     free_episodes_remaining: isPaid ? null : Math.max(0, 1 - used),
     trial_available: !isPaid && used < 1,
-    job: jobResult.data ? {
-      id: jobResult.data.id,
-      status: jobResult.data.status,
-      created_at: jobResult.data.created_at,
-      updated_at: jobResult.data.updated_at,
+    job: currentJob ? {
+      id: currentJob.id,
+      status: currentJob.status,
+      created_at: currentJob.created_at,
+      updated_at: currentJob.updated_at,
+      source: typeof payload.source === "string" ? payload.source : "manual",
       free_trial: payload.free_trial === true,
     } : null,
   }, { headers: { "Cache-Control": "no-store" } });

@@ -9,12 +9,22 @@ type ManualJob = {
   created_at?: string;
   updated_at?: string;
   free_trial?: boolean;
+  source?: string;
 };
 
 function statusText(job: ManualJob | null): string {
   if (!job) return "";
-  if (job.status === "queued") return "Queued — the worker will pick it up shortly.";
-  if (job.status === "processing") return "Your episode is being generated and prepared for Spreaker.";
+  const scheduled = job.source === "workspace_schedule";
+  if (job.status === "queued") {
+    return scheduled
+      ? "A scheduled episode is already queued for this workspace. Manual runs are paused until it finishes."
+      : "Queued — the worker will pick it up shortly.";
+  }
+  if (job.status === "processing") {
+    return scheduled
+      ? "Your scheduled episode is currently being generated. Podcasti will not start a second episode for this workspace."
+      : "Your episode is being generated and prepared for Spreaker.";
+  }
   if (job.status === "completed") return "Your episode has been generated. Open Episodes to review or listen.";
   if (job.status === "cancelled") return "This run was cancelled because an allowance was reached.";
   return "The run failed. Check your RSS feed and verified API Connections, then try again.";
@@ -67,7 +77,15 @@ export default function ManualAutomationRun() {
         body: "{}",
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not start the automation.");
+      if (!response.ok) {
+        const message = data.error || "Could not start the automation.";
+        if (message.includes("already queued or being generated")) {
+          await refresh();
+          setNotice("An episode is already queued or being generated for this workspace. The active run is shown above; a second run cannot start until it finishes.");
+          return;
+        }
+        throw new Error(message);
+      }
       setJob(data.job);
       setNotice(data.message || "Your automation run has been queued.");
       await refresh();
@@ -104,7 +122,11 @@ export default function ManualAutomationRun() {
     <section className="panel manual-run-panel">
       <div className="panel-heading-row">
         <div><p className="section-kicker">ON-DEMAND PRODUCTION</p><h2>Run automation now</h2><p>Generate an episode immediately without enabling a recurring schedule.</p></div>
-        <span className={active ? "pill" : "status"}>{active ? (job?.status === "queued" ? "Queued" : "Generating") : "Manual run"}</span>
+        <span className={active ? "pill" : "status"}>{active
+          ? job?.source === "workspace_schedule"
+            ? job.status === "queued" ? "Scheduled · queued" : "Scheduled · generating"
+            : job.status === "queued" ? "Queued" : "Generating"
+          : "Manual run"}</span>
       </div>
       <p className="microcopy">
         {isUnlimited
@@ -121,10 +143,12 @@ export default function ManualAutomationRun() {
         <div><p className="auth-error">You have used your one free lifetime episode. Upgrade to continue generating episodes.</p><Link className="btn btn-primary" href="/dashboard/subscription">Upgrade your plan</Link></div>
       ) : (
         <button className="btn btn-primary" onClick={() => void runNow()} disabled={loading || submitting || active}>
-          {submitting ? "Starting…" : active ? "Run in progress…" : isPaid ? "Run automation now" : "Generate your free episode"}
+          {submitting ? "Starting…" : active
+            ? job?.source === "workspace_schedule" ? "Scheduled episode in progress…" : "Run in progress…"
+            : isPaid ? "Run automation now" : "Generate your free episode"}
         </button>
       )}
-      {active && <button type="button" className="btn" onClick={() => void wakeWorkerNow()} disabled={loading || submitting || wakingWorker}>
+      {job?.status === "queued" && <button type="button" className="btn" onClick={() => void wakeWorkerNow()} disabled={loading || submitting || wakingWorker}>
         {wakingWorker ? "Waking worker…" : "Wake worker now"}
       </button>}
       <p className="microcopy">Requires at least one enabled HTTPS RSS feed, verified Spreaker, and a verified Groq or Gemini connection. Scheduled automation is available on paid subscriptions and lifetime full-access plans.</p>
