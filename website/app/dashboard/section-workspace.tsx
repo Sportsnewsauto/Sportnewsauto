@@ -113,16 +113,16 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         supabase.from("workspaces").select("plan,subscription_status,subscription_expires_at").maybeSingle(),
       ]);
       if (!active) return;
-      const adminWorkspace = workspace?.plan === "admin";
+      const fullAccessWorkspace = workspace?.plan === "admin" || workspace?.plan === "lifetime";
       const expiry = workspace?.subscription_expires_at ? Date.parse(workspace.subscription_expires_at) : 0;
-      const paidWorkspace = adminWorkspace || (
+      const paidWorkspace = fullAccessWorkspace || (
         ["pro", "business"].includes(workspace?.plan ?? "") &&
         workspace?.subscription_status === "active" &&
         expiry > Date.now()
       );
       const planLimit = paidWorkspace ? 50000 : 5000;
-      setIsAdmin(adminWorkspace);
-      setIsPaid(paidWorkspace && !adminWorkspace);
+      setIsAdmin(fullAccessWorkspace);
+      setIsPaid(paidWorkspace && !fullAccessWorkspace);
       setScriptLimit(planLimit);
       if (error) {
         setError("Workspace settings are not available. Apply all Supabase migrations, including 0007 and 0008, then refresh this page.");
@@ -134,7 +134,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
           ...defaultSettings,
           ...data,
           minimum_narration_characters: Math.min(Number(data.minimum_narration_characters || defaultSettings.minimum_narration_characters), planLimit),
-          tts_voice: voiceExists && (adminWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
+          tts_voice: voiceExists && (fullAccessWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
           publishing_interval_hours: PUBLISHING_INTERVALS.includes(savedInterval as (typeof PUBLISHING_INTERVALS)[number])
             ? savedInterval
             : defaultSettings.publishing_interval_hours,
@@ -251,7 +251,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
               onChange={e => update("minimum_narration_characters", Number(e.target.value))}
             />
           </label>
-          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts are capped at 5,000 narration characters per episode." : "Paid plans allow up to 50,000 narration characters per episode."} Every account uses the same platform writing instructions and AI models. Connect your own Groq and/or Gemini API keys in API Connections.</p>
+          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts are capped at 5,000 narration characters per episode." : "Paid and lifetime plans allow up to 50,000 narration characters per episode."} Every account uses the same platform writing instructions and AI models. Connect your own Groq and/or Gemini API keys in API Connections.</p>
         </>}
         {section === "audio-settings" && <>
           <label>Text-to-speech provider<input value="Podcasti (provided by platform)" readOnly /></label>
@@ -262,7 +262,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
               ))}
             </select>
           </label>
-          <p className="microcopy">Free includes Bella only. Paid plans unlock the customer voice library. Heart and Michael are reserved for Admin.</p>
+          <p className="microcopy">Free includes Bella only. Paid plans unlock the customer voice library. Heart and Michael are also included with lifetime full access.</p>
         </>}
         {section === "publishing-schedule" && <>
           <label className="automation-toggle"><span><strong>Enable scheduled episode generation</strong><small>{isPaid || isAdmin ? "Leave this off until your Spreaker, AI and sports feed connections are ready." : "Automatic schedules are available on Monthly and Yearly paid plans."}</small></span><input type="checkbox" checked={isPaid || isAdmin ? form.automation_enabled : false} disabled={!isPaid && !isAdmin} onChange={e => update("automation_enabled", e.target.checked)} /></label>
@@ -277,7 +277,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
               <option value={8}>Every 8 hours</option>
             </select>
           </label>
-          <p className="microcopy">The worker checks every five minutes. Paid accounts are limited to 3 episodes per day and 90 episodes per rolling 30 days. Free accounts can run three manual episodes only.</p>
+          <p className="microcopy">The worker checks every five minutes. Paid accounts allow 6 episodes per day and 180 per rolling 30 days; lifetime full-access accounts are unlimited. Free accounts receive one successful lifetime episode.</p>
         </>}
         {error && <Notice error>{error}</Notice>}
         {notice && <Notice>{notice}</Notice>}
@@ -296,10 +296,20 @@ function EpisodesList() {
   const [publishingId, setPublishingId] = useState<string | null>(null);
   const [dailyLimit, setDailyLimit] = useState(1);
   const [plan, setPlan] = useState("free");
+  const [isPaid, setIsPaid] = useState(false);
   useEffect(() => {
     let active = true;
-    void supabase.from("workspaces").select("plan,daily_episode_limit").maybeSingle().then(({ data }) => {
-      if (active && data) { setPlan(data.plan); setDailyLimit(data.daily_episode_limit); }
+    void supabase.from("workspaces").select("plan,daily_episode_limit,subscription_status,subscription_expires_at").maybeSingle().then(({ data }) => {
+      if (active && data) {
+        setPlan(data.plan);
+        setDailyLimit(data.daily_episode_limit);
+        const expiry = data.subscription_expires_at ? Date.parse(data.subscription_expires_at) : 0;
+        setIsPaid(
+          data.plan === "admin" ||
+          data.plan === "lifetime" ||
+          (["pro", "business"].includes(data.plan) && data.subscription_status === "active" && expiry > Date.now())
+        );
+      }
     });
     void supabase.from("episodes").select("id,title,status,created_at,published_at").order("created_at", { ascending: false }).limit(50)
       .then(({ data, error }) => {
@@ -340,7 +350,7 @@ function EpisodesList() {
   }
 
   return <section className="dash-main">
-    <div className="dash-top"><div><p className="section-kicker">WORKSPACE</p><h1>Episodes</h1><p>Generated and published episodes for this account.</p></div><span className="pill">{plan === "admin" ? `Admin plan: ${dailyLimit} per day` : `Free plan: ${dailyLimit} per day`}</span></div>
+    <div className="dash-top"><div><p className="section-kicker">WORKSPACE</p><h1>Episodes</h1><p>Generated and published episodes for this account.</p></div><span className="pill">{plan === "lifetime" ? "Lifetime full access: unlimited episodes" : plan === "admin" ? "Platform Admin: unlimited episodes" : isPaid ? `Paid plan: ${dailyLimit} per day` : `Free plan: ${dailyLimit} per day`}</span></div>
     <div className="panel">
       {error && <Notice error>{error}</Notice>}
       {notice && <Notice>{notice}</Notice>}

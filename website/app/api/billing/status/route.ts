@@ -25,14 +25,16 @@ export async function GET() {
 
   const now = Date.now();
   const isAdmin = workspace.plan === "admin";
+  const isLifetime = workspace.plan === "lifetime";
+  const hasUnlimitedAccess = isAdmin || isLifetime;
   const expiry = workspace.subscription_expires_at ? Date.parse(workspace.subscription_expires_at) : 0;
-  const isPaid = isAdmin || (
+  const isPaid = hasUnlimitedAccess || (
     ["pro", "business"].includes(workspace.plan) &&
     workspace.subscription_status === "active" &&
     expiry > now
   );
-  const effectivePlan = isAdmin ? "admin" : isPaid ? "pro" : "free";
-  const daysRemaining = isPaid && !isAdmin
+  const effectivePlan = isAdmin ? "admin" : isLifetime ? "lifetime" : isPaid ? "pro" : "free";
+  const daysRemaining = isPaid && !hasUnlimitedAccess
     ? Math.max(0, Math.ceil((expiry - now) / 86400000))
     : null;
 
@@ -71,20 +73,20 @@ export async function GET() {
   return NextResponse.json({
     plan: effectivePlan,
     is_paid: isPaid,
-    subscription_interval: isAdmin ? null : workspace.subscription_interval,
-    subscription_status: isAdmin ? "active" : isPaid ? "active" : "inactive",
-    subscription_expires_at: isAdmin ? null : workspace.subscription_expires_at,
+    subscription_interval: hasUnlimitedAccess ? null : workspace.subscription_interval,
+    subscription_status: hasUnlimitedAccess ? "active" : isPaid ? "active" : "inactive",
+    subscription_expires_at: hasUnlimitedAccess ? null : workspace.subscription_expires_at,
     days_remaining: daysRemaining,
     usage: {
       feeds: feedCount.count ?? 0,
-      feeds_limit: isAdmin ? null : isPaid ? 20 : 2,
+      feeds_limit: hasUnlimitedAccess ? null : isPaid ? 20 : 2,
       free_episodes_used: freeEpisodeCount.count ?? 0,
       free_episodes_limit: isPaid ? null : 1,
       free_episodes_remaining: isPaid ? null : Math.max(0, 1 - (freeEpisodeCount.count ?? 0)),
       episodes_last_30_days: episode30Count.count ?? 0,
-      episodes_30_day_limit: isAdmin ? null : isPaid ? 180 : null,
+      episodes_30_day_limit: hasUnlimitedAccess ? null : isPaid ? 180 : null,
       episodes_today: todayCount.count ?? 0,
-      episodes_daily_limit: isAdmin ? null : isPaid ? 6 : null,
+      episodes_daily_limit: hasUnlimitedAccess ? null : isPaid ? 6 : null,
     },
     mpesa_ready: isMpesaConfigured() && Boolean(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY),
     flutterwave_ready: isFlutterwaveConfigured() && Boolean(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY),

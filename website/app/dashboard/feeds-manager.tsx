@@ -31,15 +31,15 @@ export default function FeedsManager() {
     ]);
     if (error) setError("Your RSS feeds could not be loaded. Refresh and try again.");
     else setFeeds(data ?? []);
-    const isAdmin = workspace?.plan === "admin";
+    const hasUnlimitedAccess = workspace?.plan === "admin" || workspace?.plan === "lifetime";
     const expiresAt = workspace?.subscription_expires_at ? Date.parse(workspace.subscription_expires_at) : 0;
-    const paid = isAdmin || (
+    const paid = hasUnlimitedAccess || (
       ["pro", "business"].includes(workspace?.plan ?? "") &&
       workspace?.subscription_status === "active" &&
       expiresAt > Date.now()
     );
-    setIsPaid(paid && !isAdmin);
-    setLimit(isAdmin ? null : paid ? 20 : 2);
+    setIsPaid(paid && !hasUnlimitedAccess);
+    setLimit(hasUnlimitedAccess ? null : paid ? 20 : 2);
     setLoading(false);
   }
 
@@ -102,7 +102,7 @@ export default function FeedsManager() {
       </div>
       <form className="panel section-form" onSubmit={addFeed}>
         <label>RSS feed URL<input required type="url" inputMode="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://example.com/rss.xml" /></label>
-        <p className="microcopy">{limit === null ? "Admin workspace: no feed cap." : isPaid ? "Paid plans allow up to 20 RSS feeds." : "Free accounts can save up to 2 RSS feeds. Upgrade to save more."} Enter an HTTPS RSS or Atom feed URL.</p>
+        <p className="microcopy">{limit === null ? "Full-access workspace: no feed cap." : isPaid ? "Paid plans allow up to 20 RSS feeds." : "Free accounts can save up to 2 RSS feeds. Upgrade to save more."} Enter an HTTPS RSS or Atom feed URL.</p>
         {error && <p className="auth-error" role="alert">{error}</p>}
         {notice && <p className="auth-notice" role="status">{notice}</p>}
         <button className="btn btn-primary" disabled={busy || loading || atLimit}>{busy ? "Saving…" : atLimit ? "RSS feed limit reached" : "Add RSS feed"}</button>

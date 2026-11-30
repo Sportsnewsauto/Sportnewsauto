@@ -26,6 +26,7 @@ export default function ManualAutomationRun() {
   const [submitting, setSubmitting] = useState(false);
   const [wakingWorker, setWakingWorker] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
+  const [isUnlimited, setIsUnlimited] = useState(false);
   const [freeEpisodesUsed, setFreeEpisodesUsed] = useState(0);
   const [freeEpisodesRemaining, setFreeEpisodesRemaining] = useState<number | null>(1);
   const [error, setError] = useState("");
@@ -38,6 +39,7 @@ export default function ManualAutomationRun() {
       if (!response.ok) throw new Error(data.error || "Could not load automation status.");
       setJob(data.job ?? null);
       setIsPaid(data.is_paid === true);
+      setIsUnlimited(data.is_unlimited === true);
       setFreeEpisodesUsed(Number(data.free_episodes_used) || 0);
       setFreeEpisodesRemaining(typeof data.free_episodes_remaining === "number" ? data.free_episodes_remaining : null);
       setError("");
@@ -105,11 +107,13 @@ export default function ManualAutomationRun() {
         <span className={active ? "pill" : "status"}>{active ? (job?.status === "queued" ? "Queued" : "Generating") : "Manual run"}</span>
       </div>
       <p className="microcopy">
-        {isPaid
-          ? "Manual runs count towards the paid plan's daily and rolling 30-day episode allowances."
-          : `Free plan: ${freeEpisodesRemaining ?? 0} of 1 lifetime episode remaining. This allowance does not reset.`}
+        {isUnlimited
+          ? "Your full-access plan has no daily or rolling 30-day episode cap."
+          : isPaid
+            ? "Manual runs count towards the paid plan's daily and rolling 30-day episode allowances."
+            : `Free plan: ${freeEpisodesRemaining ?? 0} of 1 lifetime episode remaining. This allowance does not reset.`}
       </p>
-      <p className="microcopy">{isPaid ? "Paid episodes are governed by your daily and rolling 30-day limits." : `${freeEpisodesUsed} of 1 free lifetime episode used.`}</p>
+      <p className="microcopy">{isUnlimited ? "You have unlimited episode-generation access." : isPaid ? "Paid episodes are governed by your daily and rolling 30-day limits." : `${freeEpisodesUsed} of 1 free lifetime episode used.`}</p>
       {job && <p className="auth-notice" role="status">{statusText(job)}</p>}
       {notice && <p className="auth-notice" role="status">{notice}</p>}
       {error && <p className="auth-error" role="alert">{error}</p>}
@@ -123,7 +127,7 @@ export default function ManualAutomationRun() {
       {active && <button type="button" className="btn" onClick={() => void wakeWorkerNow()} disabled={loading || submitting || wakingWorker}>
         {wakingWorker ? "Waking worker…" : "Wake worker now"}
       </button>}
-      <p className="microcopy">Requires at least one enabled HTTPS RSS feed, verified Spreaker, and a verified Groq or Gemini connection. Scheduled automation is available on paid subscriptions.</p>
+      <p className="microcopy">Requires at least one enabled HTTPS RSS feed, verified Spreaker, and a verified Groq or Gemini connection. Scheduled automation is available on paid subscriptions and lifetime full-access plans.</p>
     </section>
   );
 }

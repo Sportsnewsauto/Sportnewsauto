@@ -41,7 +41,8 @@ export async function GET() {
   const workspace = workspaceResult.data;
   const expiry = workspace.subscription_expires_at ? Date.parse(workspace.subscription_expires_at) : 0;
   const isAdmin = workspace.plan === "admin";
-  const isPaid = isAdmin || (
+  const isLifetime = workspace.plan === "lifetime";
+  const isPaid = isAdmin || isLifetime || (
     ["pro", "business"].includes(workspace.plan) &&
     workspace.subscription_status === "active" &&
     expiry > Date.now()
@@ -53,6 +54,7 @@ export async function GET() {
 
   return NextResponse.json({
     is_paid: isPaid,
+    is_unlimited: isAdmin || isLifetime,
     free_episodes_used: used,
     free_episodes_limit: isPaid ? null : 1,
     free_episodes_remaining: isPaid ? null : Math.max(0, 1 - used),

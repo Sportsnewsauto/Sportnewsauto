@@ -58,6 +58,14 @@ class SubscriptionEntitlementTests(unittest.TestCase):
         }
         self.assertEqual(tenant_worker.effective_workspace_plan(workspace, self.now), "admin")
 
+    def test_lifetime_promo_plan_gets_unlimited_product_entitlements(self):
+        workspace = {
+            "plan": "lifetime",
+            "subscription_status": "active",
+            "subscription_expires_at": None,
+        }
+        self.assertEqual(tenant_worker.effective_workspace_plan(workspace, self.now), "admin")
+
     def test_active_monthly_subscription_is_paid_until_expiry(self):
         workspace = {
             "plan": "pro",

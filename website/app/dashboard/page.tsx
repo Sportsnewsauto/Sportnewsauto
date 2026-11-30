@@ -76,12 +76,12 @@ export default async function Dashboard() {
   const { data: connections } = await supabase.from("integration_connections").select("provider,status");
   const connectedCount = (connections ?? []).filter(item => item.status === "connected").length;
   const paidExpiresAt = workspace?.subscription_expires_at ? Date.parse(workspace.subscription_expires_at) : 0;
-  const activePaid = workspace?.plan === "admin" || (["pro", "business"].includes(workspace?.plan ?? "") && workspace?.subscription_status === "active" && paidExpiresAt > Date.now());
-  const planDisplay = workspace?.plan === "admin" ? "Admin" : activePaid ? (workspace?.subscription_interval === "yearly" ? "Yearly" : "Monthly") : "Free";
-  const automationLabel = settings?.automation_enabled && activePaid ? "Enabled" : "Paused";
-  // Admin is exempt from daily generation limits; never display its stored fallback
-  // daily_episode_limit as a real cap.
   const isPlatformAdmin = workspace?.plan === "admin";
+  const isLifetime = workspace?.plan === "lifetime";
+  const hasUnlimitedAccess = isPlatformAdmin || isLifetime;
+  const activePaid = hasUnlimitedAccess || (["pro", "business"].includes(workspace?.plan ?? "") && workspace?.subscription_status === "active" && paidExpiresAt > Date.now());
+  const planDisplay = isPlatformAdmin ? "Admin" : isLifetime ? "Lifetime" : activePaid ? (workspace?.subscription_interval === "yearly" ? "Yearly" : "Monthly") : "Free";
+  const automationLabel = settings?.automation_enabled && activePaid ? "Enabled" : "Paused";
 
   return (
     <section className="dash-main">
@@ -95,10 +95,10 @@ export default async function Dashboard() {
             initialCheckedAt={usageCheckedAt}
             initialError={Boolean(publishedTodayError)}
             timezone={scheduleTimezone}
-            isAdmin={isPlatformAdmin}
+            isUnlimitedAccess={hasUnlimitedAccess}
           />
         </div>
-        <div className="dash-card"><span>Account plan</span><strong>{planDisplay}</strong><small>{workspace?.plan === "admin" ? "Platform Admin workspace" : activePaid ? "Paid subscription active" : "3 lifetime manual runs · 5,000 script characters · 2 RSS feeds"}</small></div>
+        <div className="dash-card"><span>Account plan</span><strong>{planDisplay}</strong><small>{isPlatformAdmin ? "Platform Admin workspace" : isLifetime ? "Permanent full Podcasti access" : activePaid ? "Paid subscription active" : "One successful lifetime episode · 5,000 script characters · 2 RSS feeds"}</small></div>
         <div className="dash-card"><span>Automation</span><strong>{automationLabel}</strong><small>{automationLabel === "Enabled" ? "Scheduled worker enabled" : activePaid ? "Enable after connecting services" : "Upgrade to enable scheduled runs"}</small></div>
         <div className="dash-card"><span>Next estimated run</span><strong>{settings?.automation_enabled ? estimatedRun : "Paused"}</strong><small>{settings?.automation_enabled ? `Every ${scheduleInterval} hours · ${scheduleTimezone}` : estimatedRun}</small></div>
       </div>
