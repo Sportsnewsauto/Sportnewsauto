@@ -20,6 +20,7 @@ from script_section_repair import (
     find_sentence_repair_targets,
     is_numbers_only_repair,
     number_only_repair_preserves_text,
+    repair_publication_mentions_locally,
 )
 from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
@@ -155,7 +156,14 @@ def retry_delay(attempt):
     return min(120, 5 * (2 ** min(attempt, 10)))
 
 
-def generate_content_with_retry(client, prompt, *, section_number=None, section_attempt=None):
+def generate_content_with_retry(
+    client,
+    prompt,
+    *,
+    section_number=None,
+    section_attempt=None,
+    excluded_providers: set[str] | None = None,
+):
     """Use Groq, Gemini, OpenRouter, Cloudflare Workers AI, then Z.AI."""
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_keys = parse_gemini_api_keys(
@@ -166,6 +174,11 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
     zai_key = os.getenv("ZAI_API_KEY")
+    excluded_providers = {
+        str(provider).strip().casefold()
+        for provider in (excluded_providers or set())
+        if str(provider).strip()
+    }
     last_provider_error = None
     last_provider_name = None
     provider_configuration = (
@@ -175,23 +188,37 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
         ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
         ("zai", "Z.AI", bool(zai_key)),
     )
-    configured_providers = [label for key, label, configured in provider_configuration
-                             if configured and provider_enabled_for_run(key)]
-    skipped_providers = [label for key, label, configured in provider_configuration
-                         if configured and not provider_enabled_for_run(key)]
+    configured_providers = [
+        label for key, label, configured in provider_configuration
+        if configured and provider_enabled_for_run(key) and key not in excluded_providers
+    ]
+    unavailable_providers = [
+        label for key, label, configured in provider_configuration
+        if configured and not provider_enabled_for_run(key)
+    ]
+    tried_for_section = [
+        label for key, label, configured in provider_configuration
+        if configured and provider_enabled_for_run(key) and key in excluded_providers
+    ]
     print(
         "Configured AI providers for this script section: "
         + (" -> ".join(configured_providers) if configured_providers else "none"),
         flush=True,
     )
-    if skipped_providers:
+    if tried_for_section:
         print(
-            "Skipped for this generation process after a previous provider failure: "
-            + ", ".join(skipped_providers),
+            "Skipped for this section after an earlier repair from the same provider "
+            "still failed validation: " + ", ".join(tried_for_section),
+            flush=True,
+        )
+    if unavailable_providers:
+        print(
+            "Temporarily unavailable for this generation process after a provider "
+            "service, credential, or quota failure: " + ", ".join(unavailable_providers),
             flush=True,
         )
 
-    if groq_key and provider_enabled_for_run("groq"):
+    if groq_key and provider_enabled_for_run("groq") and "groq" not in excluded_providers:
         groq_model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
         for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
             try:
@@ -267,7 +294,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
                 )
                 time.sleep(delay)
 
-    if gemini_keys and provider_enabled_for_run("gemini"):
+    if gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
         print(f"Trying Gemini with {len(gemini_keys)} saved key(s).", flush=True)
         write_generation_activity(
             "provider_request",
@@ -307,7 +334,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
                 flush=True,
             )
 
-    if openrouter_key and provider_enabled_for_run("openrouter"):
+    if openrouter_key and provider_enabled_for_run("openrouter") and "openrouter" not in excluded_providers:
         try:
             write_generation_activity(
                 "provider_request",
@@ -345,7 +372,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
                 flush=True,
             )
 
-    if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
+    if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai") and "cloudflare_ai" not in excluded_providers:
         try:
             write_generation_activity(
                 "provider_request",
@@ -380,7 +407,7 @@ def generate_content_with_retry(client, prompt, *, section_number=None, section_
                 flush=True,
             )
 
-    if zai_key and provider_enabled_for_run("zai"):
+    if zai_key and provider_enabled_for_run("zai") and "zai" not in excluded_providers:
         try:
             write_generation_activity(
                 "provider_request",
@@ -669,6 +696,7 @@ def generate_section(
     repair_anchor = None
     repair_targets = None
     repair_problems = []
+    repair_providers_tried = set()
     repair_response_rejected = False
 
     while True:
@@ -691,6 +719,7 @@ def generate_section(
                 current_prompt,
                 section_number=section_number,
                 section_attempt=attempt,
+                excluded_providers=repair_providers_tried,
             )
             write_generation_activity(
                 "validating_section",
@@ -728,8 +757,14 @@ def generate_section(
             )
             raise
 
+        # Publication-name removal is deterministic and sentence-local. Run it
+        # before spending another provider request on a name-only validation issue.
+        narration = repair_publication_mentions_locally(narration, publication_terms)
+
         if repair_response_rejected:
-            problems = list(repair_problems)
+            # The local policy cleanup may still have repaired a detected
+            # source attribution even when the AI response format was invalid.
+            problems = validate_narration(narration, publication_terms)
         elif number_repair_anchor is not None:
             if number_only_repair_preserves_text(number_repair_anchor, narration):
                 problems = validate_narration(narration, publication_terms)
@@ -772,10 +807,14 @@ def generate_section(
             message=f"The draft for section {section_number} needs a sentence-scoped repair before it can be saved.",
         )
         if provider_name:
-            disable_provider_for_run(provider_name)
+            # A draft that fails content validation is not evidence that the API
+            # service is unavailable. Skip it only for this sentence-repair cycle;
+            # let it generate the next section if its API remains healthy.
+            repair_providers_tried.add(str(provider_name).strip().casefold())
             print(
-                f"{provider_name} did not produce a valid repair; the next provider will receive "
-                "only the sentence(s) that still fail validation.",
+                f"{provider_name} did not produce a valid repair; it will be skipped "
+                "for the remaining repairs in this section only. It remains available "
+                "for later sections.",
                 flush=True,
             )
 

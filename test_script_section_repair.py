@@ -9,6 +9,7 @@ from script_section_repair import (
     is_numbers_only_repair,
     number_only_repair_preserves_text,
     parse_sentence_repair_response,
+    repair_publication_mentions_locally,
 )
 
 
@@ -185,6 +186,47 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
                 '["The [external source name removed] reported it."]',
                 1,
             )
+
+
+    def test_locally_neutralizes_source_as_reporting_subject(self):
+        original = "The New York Post reported that she was arrested."
+        self.assertEqual(
+            repair_publication_mentions_locally(original, ["New York Post"]),
+            "The report says that she was arrested.",
+        )
+
+    def test_locally_removes_source_lead_in_without_changing_fact(self):
+        original = "According to The New York Post, she was arrested."
+        self.assertEqual(
+            repair_publication_mentions_locally(original, ["New York Post"]),
+            "She was arrested.",
+        )
+
+    def test_locally_removes_trailing_source_attribution(self):
+        original = "She was arrested, the New York Post reported."
+        self.assertEqual(
+            repair_publication_mentions_locally(original, ["New York Post"]),
+            "She was arrested.",
+        )
+
+    def test_locally_removes_domain_attribution_and_preserves_other_sentences(self):
+        original = (
+            "She was arrested, according to nypost.com. "
+            "Investigators continued the search overnight."
+        )
+        self.assertEqual(
+            repair_publication_mentions_locally(original, ["nypost.com"]),
+            "She was arrested. Investigators continued the search overnight.",
+        )
+
+    def test_local_source_cleanup_does_not_change_unaffected_sentences(self):
+        original = "The New York Post reported that the arrest occurred. The court date remains unknown."
+        repaired = repair_publication_mentions_locally(original, ["New York Post"])
+        self.assertEqual(
+            repaired,
+            "The report says that the arrest occurred. The court date remains unknown.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

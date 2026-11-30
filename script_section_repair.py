@@ -154,6 +154,124 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def repair_publication_mentions_locally(
+    draft: str,
+    publication_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> str:
+    """Neutralize configured publication attributions locally, editing only affected sentences.
+
+    This avoids spending another model request on a deterministic policy check.
+    Unrecognized sentence structures retain a generic report reference; the
+    caller always validates the complete narration after cleanup.
+    """
+    if not isinstance(draft, str) or not draft.strip() or not publication_terms:
+        return draft
+
+    terms = sorted(
+        {str(term).strip() for term in publication_terms if str(term).strip()},
+        key=lambda item: (-len(item), item.casefold()),
+    )
+    if not terms:
+        return draft
+
+    reporting_verbs = (
+        "reported|reports|said|says|stated|states|confirmed|confirms|"
+        "announced|announces|revealed|reveals|claimed|claims|wrote|writes|"
+        "published|posted"
+    )
+    repaired_parts = []
+    cursor = 0
+
+    for start, end in _sentence_spans(draft):
+        repaired_parts.append(draft[cursor:start])
+        sentence = draft[start:end]
+        original_sentence = sentence
+
+        for term in terms:
+            name = re.escape(term)
+            named_source = rf"(?:the\s+)?{name}"
+
+            # Remove source phrases that introduce the sentence or appear as
+            # an appended attribution.
+            sentence = re.sub(
+                rf"\b(?:according to|as reported by|reported by|published by|via)\s+"
+                rf"{named_source}\b[,;:]?\s*",
+                "",
+                sentence,
+                flags=re.IGNORECASE,
+            )
+            sentence = re.sub(
+                rf",\s*(?:according to|as reported by|reported by|published by|via)\s+"
+                rf"{named_source}\b[,;:]?",
+                "",
+                sentence,
+                flags=re.IGNORECASE,
+            )
+
+            # Remove trailing tags such as ", [source] reported."
+            sentence = re.sub(
+                rf",\s*{named_source}\s+(?:{reporting_verbs})\s*(?P<punct>[.!?])?([\"')\]]*)$",
+                lambda match: (match.group("punct") or "") + match.group(2),
+                sentence,
+                flags=re.IGNORECASE,
+            )
+
+            # Replace a source used as the grammatical subject with a neutral
+            # report attribution, preserving the reported fact.
+            def neutral_subject(match):
+                verb = match.group("verb").casefold()
+                replacement = "The report says" if match.group(0)[:1].isupper() else "the report says"
+                if verb in {
+                    "stated", "states", "confirmed", "confirms",
+                    "announced", "announces", "revealed", "reveals",
+                }:
+                    replacement = "The report states" if replacement.startswith("The") else "the report states"
+                return replacement
+
+            sentence = re.sub(
+                rf"\b{named_source}\s+(?P<verb>{reporting_verbs})\b",
+                neutral_subject,
+                sentence,
+                flags=re.IGNORECASE,
+            )
+
+            # Remove parenthetical source labels.
+            sentence = re.sub(
+                rf"\(\s*(?:source\s*:?\s*)?{named_source}\s*\)",
+                "",
+                sentence,
+                flags=re.IGNORECASE,
+            )
+
+            # Neutralize any remaining exact match without inventing a new source.
+            sentence = re.sub(
+                rf"\b{named_source}\b",
+                lambda match: "The report" if match.group(0)[:1].isupper() else "the report",
+                sentence,
+                flags=re.IGNORECASE,
+            )
+
+        if sentence != original_sentence:
+            sentence = re.sub(r"[ \t]{2,}", " ", sentence)
+            sentence = re.sub(r"\s+([,;:.!?])", r"\1", sentence)
+            sentence = re.sub(r"[,;:]+([.!?])", r"\1", sentence)
+            sentence = re.sub(r"\(\s*\)", "", sentence)
+            sentence = re.sub(r"^\s*[,;:]\s*", "", sentence)
+            sentence = re.sub(r",\s*([.!?])", r"\1", sentence)
+            sentence = sentence.strip()
+            sentence = re.sub(
+                r"^([\"'([{]*)([a-z])",
+                lambda match: match.group(1) + match.group(2).upper(),
+                sentence,
+            )
+
+        repaired_parts.append(sentence)
+        cursor = end
+
+    repaired_parts.append(draft[cursor:])
+    return "".join(repaired_parts)
+
+
 def find_sentence_repair_targets(
     draft: str,
     validation_problems: list[str] | tuple[str, ...],
