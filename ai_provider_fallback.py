@@ -284,7 +284,7 @@ def _generate_openai_compatible_content(
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                 },
-                timeout=180,
+                timeout=AI_PROVIDER_REQUEST_TIMEOUT,
             )
             response.raise_for_status()
             payload = response.json()
