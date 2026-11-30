@@ -59,6 +59,7 @@ class OpenRouterFallbackTests(unittest.TestCase):
             post.call_args.kwargs["headers"]["Authorization"],
             "Bearer test-openrouter-key",
         )
+        self.assertEqual(post.call_args.kwargs["timeout"], (15, 120))
         sleep.assert_not_called()
 
     @patch("ai_provider_fallback.requests.post")
@@ -151,6 +152,7 @@ class AdditionalProviderFallbackTests(unittest.TestCase):
         )
         self.assertEqual(args.kwargs["headers"]["Authorization"], "Bearer test-cloudflare-token")
         self.assertEqual(args.kwargs["json"]["model"], CLOUDFLARE_WORKERS_AI_MODEL)
+        self.assertEqual(args.kwargs["timeout"], (15, 120))
         self.assertEqual(CLOUDFLARE_WORKERS_AI_MODEL, "@cf/google/gemma-4-26b-a4b-it")
 
     @patch("ai_provider_fallback.requests.post")
@@ -176,6 +178,7 @@ class AdditionalProviderFallbackTests(unittest.TestCase):
         self.assertEqual(args.args[0], "https://api.z.ai/api/paas/v4/chat/completions")
         self.assertEqual(args.kwargs["headers"]["Authorization"], "Bearer test-zai-key")
         self.assertEqual(args.kwargs["json"]["model"], ZAI_MODEL)
+        self.assertEqual(args.kwargs["timeout"], (15, 120))
         self.assertEqual(ZAI_MODEL, "glm-4.7-flash")
 
     @patch("ai_provider_fallback.time.sleep")
@@ -265,9 +268,12 @@ class GeminiKeyParsingTests(unittest.TestCase):
     def test_rotates_to_backup_key_when_primary_hits_quota(self, sleep):
         requested_keys = []
 
+        client_http_options = []
+
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, http_options=None):
                 requested_keys.append(api_key)
+                client_http_options.append(http_options)
                 if api_key == "primary-key":
                     def fail_with_quota(**kwargs):
                         error = RuntimeError("RESOURCE_EXHAUSTED")
@@ -283,6 +289,8 @@ class GeminiKeyParsingTests(unittest.TestCase):
         fake_genai = ModuleType("google.genai")
         fake_types = ModuleType("google.genai.types")
         fake_types.GenerateContentConfig = lambda **kwargs: kwargs
+        fake_types.HttpOptions = lambda **kwargs: SimpleNamespace(**kwargs)
+        fake_types.HttpRetryOptions = lambda **kwargs: SimpleNamespace(**kwargs)
         fake_genai.Client = FakeClient
         fake_genai.types = fake_types
         fake_google.genai = fake_genai
@@ -302,6 +310,10 @@ class GeminiKeyParsingTests(unittest.TestCase):
         self.assertEqual(requested_keys, ["primary-key", "backup-key"])
         self.assertEqual(result.text, "Backup response")
         self.assertEqual(result.key_number, 2)
+        self.assertEqual(len(client_http_options), 2)
+        for options in client_http_options:
+            self.assertEqual(options.timeout, 120_000)
+            self.assertEqual(options.retry_options.attempts, 1)
         sleep.assert_not_called()
 
     def test_reads_legacy_single_key(self):
