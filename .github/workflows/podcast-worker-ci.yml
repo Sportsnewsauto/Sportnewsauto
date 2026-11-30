@@ -12,6 +12,7 @@ on:
       - "ai_provider_fallback.py"
       - "test_ai_provider_fallback.py"
       - "test_generate_script_provider_rotation.py"
+      - "test_generate_script_provider_rotation.py"
       - "test_script_section_repair.py"
       - "clean_script.py"
       - "podcast_policy.py"
