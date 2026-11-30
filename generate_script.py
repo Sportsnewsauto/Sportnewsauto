@@ -6,6 +6,7 @@ import sys
 import time
 import requests
 from pathlib import Path
+from datetime import datetime, timezone
 
 from types import SimpleNamespace
 
@@ -28,6 +29,7 @@ from ai_provider_fallback import (
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "output" / "episode"
+ACTIVITY_FILE = OUTPUT_DIR / "generation_activity.json"
 STORY_FILE = ROOT / "output" / "selected_story.json"
 CONFIG_FILE = ROOT / "config.json"
 
@@ -37,7 +39,7 @@ MODEL = os.getenv(
 )
 
 MINIMUM_TOTAL_CHARACTERS = 13500
-MAX_PROVIDER_ATTEMPTS = 6
+MAX_PROVIDER_ATTEMPTS = 2
 MAX_SECTION_ATTEMPTS = 6
 
 SECTION_GOALS = [
@@ -50,6 +52,32 @@ SECTION_GOALS = [
     "Address limitations, uncertainties, unresolved questions, risks, and reasonable next steps.",
     "Develop another distinct and valuable dimension without repeating earlier sections.",
 ]
+
+
+def write_generation_activity(
+    phase,
+    *,
+    section_number=None,
+    attempt=None,
+    provider=None,
+    message=None,
+):
+    """Atomically publish safe, user-visible progress without prompt or key data."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    activity = {
+        "phase": phase,
+        "section_number": section_number,
+        "attempt": attempt,
+        "provider": provider,
+        "message": message,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    temporary_path = ACTIVITY_FILE.with_suffix(".tmp")
+    temporary_path.write_text(
+        json.dumps(activity, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    temporary_path.replace(ACTIVITY_FILE)
 
 
 def read_json(path):
@@ -121,7 +149,7 @@ def retry_delay(attempt):
     return min(120, 5 * (2 ** min(attempt, 10)))
 
 
-def generate_content_with_retry(client, prompt):
+def generate_content_with_retry(client, prompt, *, section_number=None, section_attempt=None):
     """Use Groq, Gemini, OpenRouter, Cloudflare Workers AI, then Z.AI."""
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_keys = parse_gemini_api_keys(
@@ -160,6 +188,13 @@ def generate_content_with_retry(client, prompt):
         groq_model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
         for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
             try:
+                write_generation_activity(
+                    "provider_request",
+                    section_number=section_number,
+                    attempt=section_attempt,
+                    provider="Groq",
+                    message=f"Generating section {section_number or '?'} with Groq (provider try {attempt}/{MAX_PROVIDER_ATTEMPTS}).",
+                )
                 response = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers={
@@ -173,13 +208,20 @@ def generate_content_with_retry(client, prompt):
                         "max_completion_tokens": 3500,
                         "reasoning_effort": "low",
                     },
-                    timeout=180,
+                    timeout=(15, 120),
                 )
                 response.raise_for_status()
                 content = response.json()["choices"][0]["message"]["content"]
                 if not content or not content.strip():
                     raise RuntimeError("Groq returned an empty response.")
                 print(f"Groq generation succeeded using {groq_model}.", flush=True)
+                write_generation_activity(
+                    "provider_response",
+                    section_number=section_number,
+                    attempt=section_attempt,
+                    provider="Groq",
+                    message=f"Groq returned a draft for section {section_number or '?'}; validating it.",
+                )
                 return SimpleNamespace(text=content, provider="groq")
             except Exception as exc:
                 last_provider_error = exc
@@ -219,6 +261,13 @@ def generate_content_with_retry(client, prompt):
 
     if gemini_keys and provider_enabled_for_run("gemini"):
         print(f"Trying Gemini with {len(gemini_keys)} saved key(s).", flush=True)
+        write_generation_activity(
+            "provider_request",
+            section_number=section_number,
+            attempt=section_attempt,
+            provider="Google Gemini",
+            message=f"Generating section {section_number or '?'} with Google Gemini.",
+        )
         try:
             response = generate_gemini_content(
                 prompt,
@@ -226,11 +275,18 @@ def generate_content_with_retry(client, prompt):
                 model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
                 temperature=0.55,
                 max_output_tokens=3500,
-                max_attempts_per_key=2,
+                max_attempts_per_key=1,
             )
             print(
                 f"Gemini generation succeeded using backup key slot {response.key_number}.",
                 flush=True,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Google Gemini",
+                message=f"Google Gemini returned a draft for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=response.text, provider="gemini")
         except Exception as exc:
@@ -244,6 +300,13 @@ def generate_content_with_retry(client, prompt):
 
     if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="OpenRouter",
+                message=f"Generating section {section_number or '?'} with OpenRouter.",
+            )
             print(
                 "Groq and Gemini did not complete this request. "
                 "Trying OpenRouter's free Nemotron open-weight fallback.",
@@ -254,6 +317,13 @@ def generate_content_with_retry(client, prompt):
                 openrouter_key,
                 temperature=0.55,
                 max_tokens=3500,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="OpenRouter",
+                message=f"OpenRouter returned a draft for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="openrouter")
         except Exception as exc:
@@ -267,6 +337,13 @@ def generate_content_with_retry(client, prompt):
 
     if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Cloudflare Workers AI",
+                message=f"Generating section {section_number or '?'} with Cloudflare Workers AI.",
+            )
             print("Trying Cloudflare Workers AI Gemma 4 26B A4B fallback.", flush=True)
             result = generate_cloudflare_workers_ai_content(
                 prompt,
@@ -274,6 +351,13 @@ def generate_content_with_retry(client, prompt):
                 cloudflare_account_id,
                 temperature=0.55,
                 max_tokens=3500,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Cloudflare Workers AI",
+                message=f"Cloudflare Workers AI returned a draft for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="cloudflare_ai")
         except Exception as exc:
@@ -287,12 +371,26 @@ def generate_content_with_retry(client, prompt):
 
     if zai_key and provider_enabled_for_run("zai"):
         try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Z.AI",
+                message=f"Generating section {section_number or '?'} with Z.AI.",
+            )
             print("Trying Z.AI free GLM-4.7-Flash fallback.", flush=True)
             result = generate_zai_content(
                 prompt,
                 zai_key,
                 temperature=0.55,
                 max_tokens=3500,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Z.AI",
+                message=f"Z.AI returned a draft for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="zai")
         except Exception as exc:
@@ -553,7 +651,25 @@ def generate_section(
         )
 
         try:
-            response = generate_content_with_retry(client, current_prompt)
+            write_generation_activity(
+                "generating_section",
+                section_number=section_number,
+                attempt=attempt,
+                message=f"Generating {'the conclusion' if is_conclusion else f'section {section_number}'} (attempt {attempt}/{MAX_SECTION_ATTEMPTS}).",
+            )
+            response = generate_content_with_retry(
+                client,
+                current_prompt,
+                section_number=section_number,
+                section_attempt=attempt,
+            )
+            write_generation_activity(
+                "validating_section",
+                section_number=section_number,
+                attempt=attempt,
+                provider=getattr(response, "provider", None),
+                message=f"Validating the AI draft for {'the conclusion' if is_conclusion else f'section {section_number}'}.",
+            )
             narration = clean_response(response.text or "")
         except Exception as exc:
             # The provider helper owns bounded request retries and provider failover.
@@ -571,9 +687,23 @@ def generate_section(
                 f"{len(narration)} characters. TTS checks passed; accepted.",
                 flush=True,
             )
+            write_generation_activity(
+                "section_accepted",
+                section_number=section_number,
+                attempt=attempt,
+                provider=getattr(response, "provider", None),
+                message=f"Section {section_number} passed validation and was accepted.",
+            )
             return narration
 
         provider_name = getattr(response, "provider", None)
+        write_generation_activity(
+            "repairing_section",
+            section_number=section_number,
+            attempt=attempt,
+            provider=provider_name,
+            message=f"The draft for section {section_number} needs a targeted repair before it can be saved.",
+        )
         if provider_name:
             disable_provider_for_run(provider_name)
             print(
@@ -800,6 +930,11 @@ def main():
         )[-3000:]
 
         save_progress(progress_file, story, completed)
+        write_generation_activity(
+            "section_saved",
+            section_number=len(completed),
+            message=f"Section {len(completed)} is saved; {current_total:,} of {minimum_total:,} narration characters are complete.",
+        )
 
         print(
             f"Progress: {len(completed)} sections, "
@@ -814,6 +949,11 @@ def main():
 
     if not conclusion_completed:
         conclusion_number = len(completed) + 1
+        write_generation_activity(
+            "generating_conclusion",
+            section_number=conclusion_number,
+            message="The required narration length is reached. Generating the episode conclusion.",
+        )
         current_total = len("\n\n".join(completed))
 
         conclusion = generate_section(
@@ -830,6 +970,11 @@ def main():
         save_progress(progress_file, story, completed, conclusion_completed=True)
 
     save_final_files(story, completed, minimum_total)
+    write_generation_activity(
+        "script_complete",
+        section_number=len(completed),
+        message=f"Complete script saved with {len(completed)} accepted sections and {len(chr(10).join(completed)):,} narration characters.",
+    )
 
 
 if __name__ == "__main__":
