@@ -38,6 +38,7 @@ OPENROUTER_FREE_MODELS = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
 )
 OPENROUTER_MAX_ATTEMPTS = 2
+AI_PROVIDER_REQUEST_TIMEOUT = (15, 120)
 
 
 class OpenRouterError(RuntimeError):
@@ -178,7 +179,7 @@ def generate_openrouter_content(
                     "max_tokens": max_tokens,
                     "reasoning": {"enabled": False},
                 },
-                timeout=180,
+                timeout=AI_PROVIDER_REQUEST_TIMEOUT,
             )
             response.raise_for_status()
             payload = response.json()
@@ -283,7 +284,7 @@ def _generate_openai_compatible_content(
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                 },
-                timeout=180,
+                timeout=AI_PROVIDER_REQUEST_TIMEOUT,
             )
             response.raise_for_status()
             payload = response.json()
@@ -454,7 +455,13 @@ def generate_gemini_content(
     last_error: BaseException | None = None
     for key_number, api_key in enumerate(keys, start=1):
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    timeout=120_000,
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
+            )
         except Exception as exc:
             last_error = exc
             print(
@@ -472,6 +479,11 @@ def generate_gemini_content(
                 }
                 if response_mime_type:
                     config_args["response_mime_type"] = response_mime_type
+                print(
+                    f"Gemini request started for key slot {key_number} "
+                    "with a 120-second request deadline.",
+                    flush=True,
+                )
                 response = client.models.generate_content(
                     model=model,
                     contents=prompt,

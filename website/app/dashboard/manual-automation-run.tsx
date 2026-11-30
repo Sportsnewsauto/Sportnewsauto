@@ -3,6 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
+type GenerationActivity = {
+  phase?: string | null;
+  section_number?: number | null;
+  attempt?: number | null;
+  provider?: string | null;
+  message: string;
+  updated_at?: string | null;
+};
+
 type ManualJob = {
   id: string;
   status: "queued" | "processing" | "completed" | "failed" | "cancelled";
@@ -10,17 +19,20 @@ type ManualJob = {
   updated_at?: string;
   free_trial?: boolean;
   source?: string;
+  activity?: GenerationActivity | null;
 };
 
 function statusText(job: ManualJob | null): string {
   if (!job) return "";
   const scheduled = job.source === "workspace_schedule";
   if (job.status === "queued") {
+    if (job.activity?.message) return job.activity.message;
     return scheduled
       ? "A scheduled episode is already queued for this workspace. Manual runs are paused until it finishes."
       : "Queued — the worker will pick it up shortly.";
   }
   if (job.status === "processing") {
+    if (job.activity?.message) return job.activity.message;
     return scheduled
       ? "Your scheduled episode is currently being generated. Podcasti will not start a second episode for this workspace."
       : "Your episode is being generated and prepared for Spreaker.";

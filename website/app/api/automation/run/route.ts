@@ -64,6 +64,20 @@ export async function GET() {
   const payload = currentJob?.payload && typeof currentJob.payload === "object"
     ? currentJob.payload as Record<string, unknown>
     : {};
+  const rawActivity = payload.generation_activity;
+  const activityRecord = rawActivity && typeof rawActivity === "object"
+    ? rawActivity as Record<string, unknown>
+    : null;
+  const generationActivity = activityRecord && typeof activityRecord.message === "string"
+    ? {
+        phase: typeof activityRecord.phase === "string" ? activityRecord.phase : null,
+        section_number: typeof activityRecord.section_number === "number" ? activityRecord.section_number : null,
+        attempt: typeof activityRecord.attempt === "number" ? activityRecord.attempt : null,
+        provider: typeof activityRecord.provider === "string" ? activityRecord.provider : null,
+        message: activityRecord.message.slice(0, 500),
+        updated_at: typeof activityRecord.updated_at === "string" ? activityRecord.updated_at : null,
+      }
+    : null;
 
   return NextResponse.json({
     is_paid: isPaid,
@@ -79,6 +93,7 @@ export async function GET() {
       updated_at: currentJob.updated_at,
       source: typeof payload.source === "string" ? payload.source : "manual",
       free_trial: payload.free_trial === true,
+      activity: generationActivity,
     } : null,
   }, { headers: { "Cache-Control": "no-store" } });
 }
