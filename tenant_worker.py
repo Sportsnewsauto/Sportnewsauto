@@ -957,6 +957,17 @@ def queue_generation_retry(
     checkpoint = job_payload.get("generation_checkpoint") or {}
     sections = checkpoint.get("sections") if isinstance(checkpoint, dict) else []
     section_count = len(sections) if isinstance(sections, list) else 0
+    job_payload["generation_activity"] = {
+        "phase": "retry_queued",
+        "section_number": section_count,
+        "attempt": None,
+        "provider": None,
+        "message": (
+            f"Generation paused after a bounded attempt. {section_count} accepted "
+            "section(s) are saved; the next scheduled worker run will resume this same story."
+        ),
+        "updated_at": iso_utc(now_utc()),
+    }
     db.patch(
         "publishing_jobs",
         {"id": f"eq.{job_id}", "status": "eq.processing"},
@@ -1274,6 +1285,14 @@ def run_pipeline(
         job_payload.pop("generation_checkpoint", None)
         job_payload.pop("generation_in_progress", None)
         job_payload.pop("generation_retry_count", None)
+        job_payload["generation_activity"] = {
+            "phase": "episode_ready",
+            "section_number": None,
+            "attempt": None,
+            "provider": None,
+            "message": "The episode is ready and its Spreaker result is saved.",
+            "updated_at": iso_utc(now_utc()),
+        }
         saved_payload = checkpoint_published_episode(db, job_id, job_payload, episode)
         job_payload.clear()
         job_payload.update(saved_payload)
