@@ -1,10 +1,23 @@
 """Regression tests for keeping healthy AI providers available across sections."""
 import os
+import sys
 import unittest
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-import generate_script
+# The lightweight worker test environment intentionally does not install the
+# Google SDK. These tests exercise provider rotation, not Gemini's SDK client.
+_fake_google = ModuleType("google")
+_fake_genai = ModuleType("google.genai")
+_fake_types = ModuleType("google.genai.types")
+_fake_google.genai = _fake_genai
+_fake_genai.types = _fake_types
+with patch.dict(sys.modules, {
+    "google": _fake_google,
+    "google.genai": _fake_genai,
+    "google.genai.types": _fake_types,
+}):
+    import generate_script
 from ai_provider_fallback import RUN_DISABLED_PROVIDERS
 
 
