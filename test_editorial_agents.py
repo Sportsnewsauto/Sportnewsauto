@@ -52,6 +52,23 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
         }, clear=False):
             self.assertTrue(editorial_agents._agent_enabled("script_editor"))
 
+    def test_local_models_allow_topic_research_without_hosted_api_keys(self):
+        with patch.dict(os.environ, {
+            "GEMINI_API_KEY": "",
+            "GEMINI_API_KEYS": "",
+            "CLOUDFLARE_WORKERS_AI_API_TOKEN": "",
+            "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "",
+            "NVIDIA_NIM_API_KEY": "",
+            "OPENROUTER_API_KEY": "",
+            "ZAI_API_KEY": "",
+            "PODCASTI_LOCAL_AI_ENABLED": "true",
+        }, clear=False), patch.object(
+            editorial_agents, "local_model_runtime_enabled", return_value=True
+        ), patch.object(
+            editorial_agents, "local_model_providers", return_value=["local_qwen3_4b"]
+        ):
+            self.assertTrue(editorial_agents._review_provider_is_available())
+
     def test_rejected_review_round_rotates_from_gemini_to_cloudflare(self):
         with patch.dict(os.environ, {
             "GEMINI_API_KEY": "test-gemini-key",
