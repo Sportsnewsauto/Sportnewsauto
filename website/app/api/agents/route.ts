@@ -5,62 +5,19 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const AGENT_KEYS = [
-  "growth_analyst",
-  "trend_scout",
-  "fact_checker",
-  "social_promoter",
-  "directory_manager",
-  "operations_monitor",
-  "spreaker_account_manager",
+  "topic_researcher",
+  "evidence_checker",
+  "originality_reviewer",
+  "script_editor",
+  "metadata_editor",
+  "thumbnail_reviewer",
+  "final_quality_gate",
 ] as const;
 
-const FREQUENCIES = ["manual", "daily", "weekly"] as const;
+const FREQUENCIES = ["manual", "per_episode"] as const;
 
 type AgentKey = (typeof AGENT_KEYS)[number];
 type Frequency = (typeof FREQUENCIES)[number];
-type SpreakerAccessMode = "read_only" | "approval_required";
-
-type SpreakerAgentConfig = {
-  access_mode: SpreakerAccessMode;
-  allow_show_metadata_edits: boolean;
-  allow_episode_metadata_edits: boolean;
-  allow_draft_creation: boolean;
-};
-
-const DEFAULT_SPREAKER_CONFIG: SpreakerAgentConfig = {
-  access_mode: "approval_required",
-  allow_show_metadata_edits: true,
-  allow_episode_metadata_edits: true,
-  allow_draft_creation: false,
-};
-
-function normalizeSpreakerConfig(value: unknown): SpreakerAgentConfig {
-  const input = value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-  const mode: SpreakerAccessMode =
-    input.access_mode === "read_only" ? "read_only" : "approval_required";
-
-  // Read-only mode strips all write permissions regardless of submitted values.
-  if (mode === "read_only") {
-    return {
-      access_mode: mode,
-      allow_show_metadata_edits: false,
-      allow_episode_metadata_edits: false,
-      allow_draft_creation: false,
-    };
-  }
-  return {
-    access_mode: mode,
-    allow_show_metadata_edits: input.allow_show_metadata_edits === undefined
-      ? DEFAULT_SPREAKER_CONFIG.allow_show_metadata_edits
-      : input.allow_show_metadata_edits === true,
-    allow_episode_metadata_edits: input.allow_episode_metadata_edits === undefined
-      ? DEFAULT_SPREAKER_CONFIG.allow_episode_metadata_edits
-      : input.allow_episode_metadata_edits === true,
-    allow_draft_creation: input.allow_draft_creation === true,
-  };
-}
 
 function isAgentKey(value: unknown): value is AgentKey {
   return typeof value === "string" && (AGENT_KEYS as readonly string[]).includes(value);
@@ -102,12 +59,12 @@ export async function GET() {
 
   const { data, error } = await access.supabase
     .from("workspace_agents")
-    .select("agent_key,enabled,run_frequency,config,updated_at")
+    .select("agent_key,enabled,run_frequency,updated_at")
     .eq("owner_id", access.user.id);
 
   if (error) {
     return NextResponse.json({
-      error: "Agent settings are unavailable. Apply Supabase migrations 0022 and 0023, then refresh.",
+      error: "Agent settings are unavailable. Apply Supabase migration 0022_admin_account_agent_settings.sql, then refresh.",
     }, { status: 503 });
   }
 
@@ -117,8 +74,7 @@ export async function GET() {
     return {
       agent_key: agentKey,
       enabled: row?.enabled === true,
-      run_frequency: isFrequency(row?.run_frequency) ? row.run_frequency : "weekly",
-      config: agentKey === "spreaker_account_manager" ? normalizeSpreakerConfig(row?.config) : {},
+      run_frequency: isFrequency(row?.run_frequency) ? row.run_frequency : "per_episode",
       updated_at: row?.updated_at ?? null,
     };
   });
@@ -127,6 +83,7 @@ export async function GET() {
     plan: access.plan,
     agents,
     execution_ready: false,
+    scope: "podcasti_creation_assets_only",
   }, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -163,7 +120,7 @@ export async function PUT(request: NextRequest) {
     }
     const value = item as Record<string, unknown>;
     if (!isAgentKey(value.agent_key) || !isFrequency(value.run_frequency) || typeof value.enabled !== "boolean") {
-      return NextResponse.json({ error: "An agent key, enabled state or schedule is invalid." }, { status: 400 });
+      return NextResponse.json({ error: "An agent key, enabled state or execution preference is invalid." }, { status: 400 });
     }
     if (seen.has(value.agent_key)) {
       return NextResponse.json({ error: "Duplicate agent settings were submitted." }, { status: 400 });
@@ -174,9 +131,6 @@ export async function PUT(request: NextRequest) {
       agent_key: value.agent_key,
       enabled: value.enabled,
       run_frequency: value.run_frequency,
-      config: value.agent_key === "spreaker_account_manager"
-        ? normalizeSpreakerConfig(value.config)
-        : {},
       updated_at: new Date().toISOString(),
     });
   }
@@ -186,11 +140,11 @@ export async function PUT(request: NextRequest) {
     .upsert(rows, { onConflict: "owner_id,agent_key" });
 
   if (error) {
-    return NextResponse.json({ error: "Could not save your account's agent settings. Check that migrations 0022 and 0023 have been applied." }, { status: 503 });
+    return NextResponse.json({ error: "Could not save your account's agent settings. Check that migration 0022 has been applied." }, { status: 503 });
   }
 
   return NextResponse.json({
     success: true,
-    message: "Agent preferences saved for this account.",
+    message: "Editorial agent preferences saved for this account.",
   }, { headers: { "Cache-Control": "no-store" } });
 }
