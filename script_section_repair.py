@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import re
 
+from podcast_policy import find_publication_mentions
+
 
 _NUMBER_TOKEN = re.compile(r"\d+(?:[.,:/-]\d+)*(?:st|nd|rd|th)?", re.IGNORECASE)
 _NUMBERS_ONLY_PROBLEM = "numeric digits were found instead of spoken number wording"
@@ -351,6 +353,270 @@ def find_sentence_repair_targets(
         })
 
     return targets
+
+
+_TOKEN_CONTEXT_WORDS = 4
+
+
+def find_token_repair_targets(
+    draft: str,
+    validation_problems: list[str] | tuple[str, ...],
+    publication_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> list[dict[str, object]]:
+    """Locate only the exact offending tokens, never entire sentences or sections."""
+    if not isinstance(draft, str) or not draft.strip():
+        return []
+
+    problems = [str(item).casefold() for item in validation_problems]
+    needs_publication = any("publication" in item or "source-feed" in item for item in problems)
+    needs_acronym = any("acronym" in item or "initialism" in item for item in problems)
+    needs_dotted = any("dotted" in item or "abbreviation" in item for item in problems)
+    needs_numbers = any("numeric digits" in item or "number wording" in item for item in problems)
+
+    candidates: list[dict[str, object]] = []
+
+    def add_matches(pattern: re.Pattern[str], kind: str, issue: str, priority: int) -> None:
+        for match in pattern.finditer(draft):
+            candidates.append({
+                "start": match.start(),
+                "end": match.end(),
+                "original": match.group(0),
+                "kind": kind,
+                "issue": issue,
+                "priority": priority,
+            })
+
+    if needs_publication and publication_terms:
+        terms = sorted(
+            {str(term).strip() for term in publication_terms if str(term).strip()},
+            key=lambda item: (-len(item), item.casefold()),
+        )
+        for term in terms:
+            pattern = re.compile(
+                r"(?<![\w])" + re.escape(term) + r"(?![\w])",
+                re.IGNORECASE,
+            )
+            add_matches(pattern, "publication", "external publication/source name", 0)
+
+    if needs_dotted:
+        add_matches(
+            _REPAIR_DOTTED_INITIALS,
+            "abbreviation",
+            "dotted initialism",
+            1,
+        )
+        add_matches(
+            _REPAIR_DOTTED_COUNTRY,
+            "abbreviation",
+            "dotted country abbreviation",
+            1,
+        )
+
+    if needs_acronym:
+        add_matches(
+            _REPAIR_ACRONYM,
+            "acronym",
+            "uppercase acronym or initialism",
+            2,
+        )
+
+    if needs_numbers:
+        add_matches(
+            _NUMBER_TOKEN,
+            "number",
+            "numeric expression",
+            3,
+        )
+
+    # Prefer the most specific/longest target if two validator patterns overlap.
+    candidates.sort(
+        key=lambda item: (
+            int(item["start"]),
+            int(item["priority"]),
+            -(int(item["end"]) - int(item["start"])),
+        )
+    )
+    selected: list[dict[str, object]] = []
+    for candidate in candidates:
+        start, end = int(candidate["start"]), int(candidate["end"])
+        if any(
+            start < int(existing["end"]) and int(existing["start"]) < end
+            for existing in selected
+        ):
+            continue
+        selected.append(candidate)
+
+    terms_to_mask = sorted(
+        {str(term).strip() for term in (publication_terms or []) if str(term).strip()},
+        key=lambda item: (-len(item), item.casefold()),
+    )
+    targets: list[dict[str, object]] = []
+    for index, candidate in enumerate(sorted(selected, key=lambda item: int(item["start"])), start=1):
+        start, end = int(candidate["start"]), int(candidate["end"])
+        prefix_words = draft[:start].split()
+        suffix_words = draft[end:].split()
+        left_context = " ".join(prefix_words[-_TOKEN_CONTEXT_WORDS:])
+        right_context = " ".join(suffix_words[:_TOKEN_CONTEXT_WORDS])
+        context = (
+            (left_context + " " if left_context else "")
+            + "[[TARGET]]"
+            + (" " + right_context if right_context else "")
+        )
+
+        # Do not expose any source-name tokens to the repair model, including
+        # publication names that happen to be nearby in the context window.
+        for term in terms_to_mask:
+            context = re.sub(
+                r"(?<![\w])" + re.escape(term) + r"(?![\w])",
+                "[masked publication name]",
+                context,
+                flags=re.IGNORECASE,
+            )
+
+        kind = str(candidate["kind"])
+        targets.append({
+            "id": index,
+            "start": start,
+            "end": end,
+            "original": str(candidate["original"]),
+            "kind": kind,
+            "issue": str(candidate["issue"]),
+            "context": context,
+            "prompt_target": (
+                "[masked publication name]"
+                if kind == "publication"
+                else str(candidate["original"])
+            ),
+        })
+
+    return targets
+
+
+def build_token_repair_prompt(
+    *,
+    targets: list[dict[str, object]],
+    validation_problems: list[str] | tuple[str, ...],
+    previous_provider: str | None = None,
+) -> str:
+    """Ask an AI to return replacement text for exact offending spans only."""
+    if not targets:
+        raise ValueError("At least one failing token is required.")
+
+    items = []
+    for target in targets:
+        items.append({
+            "id": int(target["id"]),
+            "error_type": str(target["issue"]),
+            "exact_token_to_replace": str(target["prompt_target"]),
+            "nearby_context_for_meaning_only": str(target["context"]),
+        })
+
+    return f"""You are Podcasti's token-level repair tool, not a writer.
+
+The previous provider ({previous_provider or "the previous AI provider"}) returned text with the exact validation errors listed below.
+
+VALIDATION ERRORS
+{json.dumps([str(item) for item in validation_problems], ensure_ascii=False)}
+
+TARGETS
+{json.dumps(items, ensure_ascii=False)}
+
+TASK
+- Return a replacement for each marked target only.
+- Do not return the sentence, paragraph, section, or full script.
+- Nearby context is supplied only to understand the target's meaning. Never copy or rewrite that context.
+- For a numeric expression, write the same exact value in natural spoken words. Do not change any other number or fact.
+- For an acronym or abbreviation, expand only that exact token into natural spoken words.
+- For a publication name, replace it with a neutral generic expression that fits the nearby grammar, or return an empty string when removing the attribution is grammatically correct. Never name or guess the publication.
+- Do not add facts, punctuation, explanations, markdown, or commentary.
+- Keep each replacement as short as possible.
+- Return exactly one replacement string per target, in the same order.
+
+OUTPUT FORMAT
+Return a valid JSON array of {len(targets)} strings only. Empty strings are allowed only for publication-name targets.
+
+""".strip()
+
+
+def parse_token_repair_response(
+    response: str,
+    targets: list[dict[str, object]],
+) -> list[str]:
+    """Parse a strict array of token replacements matching the target count."""
+    if not isinstance(response, str) or not response.strip():
+        raise ValueError("The AI returned an empty token-repair response.")
+
+    cleaned = response.strip()
+    cleaned = re.sub(r"\A\x60{3}(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*\x60{3}\Z", "", cleaned)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        first, last = cleaned.find("["), cleaned.rfind("]")
+        if first < 0 or last <= first:
+            raise ValueError("The AI did not return a JSON token-replacement array.") from None
+        try:
+            parsed = json.loads(cleaned[first:last + 1])
+        except json.JSONDecodeError:
+            raise ValueError("The AI returned an invalid JSON token-replacement array.") from None
+
+    if not isinstance(parsed, list) or len(parsed) != len(targets):
+        raise ValueError("The AI returned the wrong number of token replacements.")
+
+    replacements: list[str] = []
+    for target, item in zip(targets, parsed):
+        if not isinstance(item, str):
+            raise ValueError("Each token replacement must be a string.")
+        replacement = item.strip()
+        kind = str(target.get("kind", ""))
+        if not replacement and kind != "publication":
+            raise ValueError("Only a publication attribution may be removed with an empty replacement.")
+        if "[[TARGET]]" in replacement or "[masked publication name]" in replacement.casefold():
+            raise ValueError("The AI returned an unrepaired target placeholder.")
+        if len(replacement) > 120 or len(replacement.split()) > 14 or re.search(r"[.!?]", replacement):
+            raise ValueError("The AI returned a phrase or sentence instead of a token replacement.")
+        if kind == "number":
+            if re.search(r"\d", replacement) or not re.search(r"[A-Za-z]", replacement):
+                raise ValueError("A numeric token replacement must use spoken words and contain no digits.")
+        elif kind in {"acronym", "abbreviation"}:
+            if (
+                not re.search(r"[A-Za-z]", replacement)
+                or re.search(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", replacement)
+                or re.search(r"\b(?:[A-Z]\.){2,}", replacement)
+            ):
+                raise ValueError("An abbreviation replacement must be spoken words, not another acronym.")
+        replacements.append(replacement)
+
+    return replacements
+
+
+def apply_token_repair_response(
+    original_draft: str,
+    targets: list[dict[str, object]],
+    response: str,
+    publication_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> str:
+    """Patch only the exact offending spans; all other source characters stay intact."""
+    replacements = parse_token_repair_response(response, targets)
+    ordered = sorted(targets, key=lambda item: int(item["start"]))
+    previous_end = -1
+    for target in ordered:
+        start, end = int(target["start"]), int(target["end"])
+        if start < 0 or end <= start or end > len(original_draft) or start < previous_end:
+            raise ValueError("Repair token positions are invalid or overlapping.")
+        if original_draft[start:end] != str(target.get("original", "")):
+            raise ValueError("The narration changed after token positions were identified.")
+        previous_end = end
+
+    repaired = original_draft
+    for target, replacement in reversed(list(zip(ordered, replacements))):
+        kind = str(target.get("kind", ""))
+        if kind == "publication" and publication_terms:
+            if find_publication_mentions(replacement, publication_terms):
+                raise ValueError("A publication-name replacement still contains a forbidden source name.")
+        start, end = int(target["start"]), int(target["end"])
+        repaired = repaired[:start] + replacement + repaired[end:]
+    return repaired
 
 
 def build_sentence_repair_prompt(
