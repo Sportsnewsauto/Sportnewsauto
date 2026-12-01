@@ -306,6 +306,7 @@ def build_thumbnail_agent_process_env(base_env: dict[str, str]) -> dict[str, str
         "PYTHONPATH", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
         "GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_TEXT_MODEL",
         "GROQ_API_KEY", "GROQ_TEXT_MODEL", "OPENROUTER_API_KEY", "ZAI_API_KEY",
+        "NVIDIA_NIM_API_KEY",
         "CLOUDFLARE_WORKERS_AI_API_TOKEN", "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
         "PODCAST_CATEGORY", "PODCAST_LANGUAGE", "PODCASTI_THUMBNAIL_REVIEWER_ENABLED",
     }
@@ -661,6 +662,7 @@ PLATFORM_SECRET_ENV_VARS = (
     "CLOUDFLARE_WORKERS_AI_API_TOKEN",
     "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
     "ZAI_API_KEY",
+    "NVIDIA_NIM_API_KEY",
 )
 
 
@@ -704,6 +706,7 @@ def build_workspace_process_env(
     cloudflare_ai_token: str = "",
     cloudflare_ai_account_id: str = "",
     zai_key: str = "",
+    nvidia_nim_key: str = "",
     gemini_keys: list[str] | None = None,
     editorial_agent_settings: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
@@ -729,6 +732,7 @@ def build_workspace_process_env(
     cloudflare_token_for_run = cloudflare_ai_token if "cloudflare_ai" in verified_providers else ""
     cloudflare_account_for_run = cloudflare_ai_account_id if "cloudflare_ai" in verified_providers else ""
     zai_for_run = zai_key if "zai" in verified_providers else ""
+    nvidia_nim_for_run = nvidia_nim_key if "nvidia_nim" in verified_providers else ""
 
     podcast_name, podcast_category = workspace_podcast_identity(settings)
 
@@ -740,6 +744,7 @@ def build_workspace_process_env(
         "CLOUDFLARE_WORKERS_AI_API_TOKEN": cloudflare_token_for_run,
         "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": cloudflare_account_for_run,
         "ZAI_API_KEY": zai_for_run,
+        "NVIDIA_NIM_API_KEY": nvidia_nim_for_run,
         "GROQ_TEXT_MODEL": "openai/gpt-oss-120b",
         "GEMINI_TEXT_MODEL": "gemini-3.5-flash-lite",
         "PODCAST_NAME": podcast_name,
@@ -791,6 +796,7 @@ def build_editorial_agent_process_env(base_env: dict[str, str]) -> dict[str, str
         "PYTHONPATH", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
         "GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_TEXT_MODEL",
         "CLOUDFLARE_WORKERS_AI_API_TOKEN", "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
+        "NVIDIA_NIM_API_KEY", "OPENROUTER_API_KEY", "ZAI_API_KEY",
         "PODCAST_NAME", "PODCAST_DESCRIPTION", "PODCAST_CATEGORY",
         "PODCAST_LANGUAGE", "PODCAST_COUNTRY", "PODCAST_COVERAGE_REGION",
         "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON", "PODCASTI_JOB_SOURCE",
@@ -1316,17 +1322,19 @@ def run_pipeline(
         except json.JSONDecodeError:
             print(f"[{owner_id}] Saved Cloudflare Workers AI credential is malformed; it will be skipped.", file=sys.stderr, flush=True)
     zai_key = credentials.get("zai", "")
+    nvidia_nim_key = credentials.get("nvidia_nim", "")
     has_verified_ai = (
         ("groq" in verified and groq_key)
         or ("gemini" in verified and gemini_keys)
         or ("openrouter" in verified and openrouter_key)
         or ("cloudflare_ai" in verified and cloudflare_ai_token and cloudflare_ai_account_id)
         or ("zai" in verified and zai_key)
+        or ("nvidia_nim" in verified and nvidia_nim_key)
     )
     if not has_verified_ai:
         raise RuntimeError(
             "Connect and verify at least one AI provider (Groq, Google Gemini, "
-            "OpenRouter, Cloudflare Workers AI, or Z.AI) in API Connections before enabling automation."
+            "OpenRouter, Cloudflare Workers AI, Z.AI, or NVIDIA NIM) in API Connections before enabling automation."
         )
 
     workspace_plan = effective_workspace_plan(workspace, now_utc())
@@ -1376,6 +1384,7 @@ def run_pipeline(
             cloudflare_ai_token=cloudflare_ai_token,
             cloudflare_ai_account_id=cloudflare_ai_account_id,
             zai_key=zai_key,
+            nvidia_nim_key=nvidia_nim_key,
             gemini_keys=gemini_keys,
             editorial_agent_settings=editorial_agent_settings,
         )
