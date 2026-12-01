@@ -1,10 +1,24 @@
 import json
 import os
 import re
+import sys
 import unittest
+from types import ModuleType
 from unittest.mock import patch
 
-import editorial_agents
+# The lightweight worker CI environment exercises provider selection without
+# installing the Google client SDK.
+_fake_google = ModuleType("google")
+_fake_genai = ModuleType("google.genai")
+_fake_types = ModuleType("google.genai.types")
+_fake_google.genai = _fake_genai
+_fake_genai.types = _fake_types
+with patch.dict(sys.modules, {
+    "google": _fake_google,
+    "google.genai": _fake_genai,
+    "google.genai.types": _fake_types,
+}):
+    import editorial_agents
 
 
 class EditorialAgentRuntimeTests(unittest.TestCase):
