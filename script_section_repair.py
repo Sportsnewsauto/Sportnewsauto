@@ -355,7 +355,7 @@ def find_sentence_repair_targets(
     return targets
 
 
-_TOKEN_CONTEXT_RADIUS = 72
+_TOKEN_CONTEXT_WORDS = 4
 
 
 def find_token_repair_targets(
@@ -453,9 +453,15 @@ def find_token_repair_targets(
     targets: list[dict[str, object]] = []
     for index, candidate in enumerate(sorted(selected, key=lambda item: int(item["start"])), start=1):
         start, end = int(candidate["start"]), int(candidate["end"])
-        left = max(0, start - _TOKEN_CONTEXT_RADIUS)
-        right = min(len(draft), end + _TOKEN_CONTEXT_RADIUS)
-        context = draft[left:start] + "[[TARGET]]" + draft[end:right]
+        prefix_words = draft[:start].split()
+        suffix_words = draft[end:].split()
+        left_context = " ".join(prefix_words[-_TOKEN_CONTEXT_WORDS:])
+        right_context = " ".join(suffix_words[:_TOKEN_CONTEXT_WORDS])
+        context = (
+            (left_context + " " if left_context else "")
+            + "[[TARGET]]"
+            + (" " + right_context if right_context else "")
+        )
 
         # Do not expose any source-name tokens to the repair model, including
         # publication names that happen to be nearby in the context window.
