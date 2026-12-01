@@ -42,6 +42,9 @@ class MetadataContentRejectedError(RuntimeError):
     """A structurally valid metadata response that violates Podcasti content policy."""
 
 
+from podcast_description import ensure_podcast_name_reference
+
+
 def validate_metadata_candidate(metadata, publication_terms=None):
     """Reject a provider's metadata response before the fallback chain returns it."""
     fields = (
@@ -383,13 +386,15 @@ def main():
     else:
         episode_context = narration
 
+    podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
+
     prompt = f"""
 You create accurate, engaging podcast episode metadata for ALL podcast
 categories, not only news. Adapt the language and search terms to the supplied
 podcast category and the actual episode content.
 
 PODCAST IDENTITY
-Podcast name: {os.getenv("PODCAST_NAME", "Podcasti")}
+Podcast name: {podcast_name}
 Podcast description: {os.getenv("PODCAST_DESCRIPTION", "")}
 Category: {os.getenv("PODCAST_CATEGORY", "General")}
 Language: {os.getenv("PODCAST_LANGUAGE", "en")}
@@ -431,7 +436,12 @@ DESCRIPTION
 Begin with this exact lowercase text on its own line:
 {AI_DISCLOSURE}
 
-After one blank line, write a useful description of this specific episode.
+After one blank line, the first sentence MUST begin with this exact show
+reference: "On {podcast_name}, ...". Use the podcast name exactly as written,
+including its capitalization and spacing. This is the workspace's official
+show name, not a placeholder. Never write "my podcast", "our podcast",
+"this podcast", "the podcast", "my show", or "this show" as a substitute.
+Write a useful description of this specific episode.
 Explain the subject, important context, key ideas or developments, and why
 the topic matters to the intended audience. Use relevant search terms
 naturally. Do not invent facts or mention, cite, credit, or identify any
@@ -479,6 +489,11 @@ Return valid JSON only in this exact structure:
 
     if not description:
         raise ValueError("No podcast episode description was generated.")
+
+    # Normalize generic show references and guarantee the exact workspace
+    # podcast name appears in the opening description before the AI disclosure.
+    podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
+    description = ensure_podcast_name_reference(description, podcast_name)
 
     # Enforce the exact disclosure line independently of model formatting.
     description = re.sub(
