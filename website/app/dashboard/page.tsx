@@ -59,6 +59,13 @@ export default async function Dashboard() {
 
   // Count actual successful publications in the workspace's current calendar day.
   const usageDay = getLocalDayBounds(scheduleTimezone);
+  const { count: generatedTodayCount, error: generatedTodayError } = await supabase
+    .from("episodes")
+    .select("id", { count: "exact", head: true })
+    .eq("owner_id", user.id)
+    .not("generated_at", "is", null)
+    .gte("generated_at", usageDay.start.toISOString())
+    .lt("generated_at", usageDay.end.toISOString());
   const { count: publishedTodayCount, error: publishedTodayError } = await supabase
     .from("episodes")
     .select("id", { count: "exact", head: true })
@@ -89,8 +96,20 @@ export default async function Dashboard() {
       <ManualAutomationRun />
       <div className="dash-cards">
         <div className="dash-card">
+          <span>Episodes generated today</span>
+          <DashboardUsageCounter
+            metric="generated"
+            initialCount={generatedTodayError ? null : generatedTodayCount ?? 0}
+            initialCheckedAt={usageCheckedAt}
+            initialError={Boolean(generatedTodayError)}
+            timezone={scheduleTimezone}
+            isUnlimitedAccess={hasUnlimitedAccess}
+          />
+        </div>
+        <div className="dash-card">
           <span>Episodes published today</span>
           <DashboardUsageCounter
+            metric="published"
             initialCount={publishedTodayError ? null : publishedTodayCount ?? 0}
             initialCheckedAt={usageCheckedAt}
             initialError={Boolean(publishedTodayError)}
