@@ -60,7 +60,7 @@ class NarrationLengthLimitTests(unittest.TestCase):
         self.assertTrue(sections)
         self.assertTrue(sections[-1].rstrip().endswith("."))
 
-    def test_truncation_keeps_complete_sentences_within_section_budget(self):
+    def test_truncation_keeps_complete_sentences_within_remaining_episode_budget(self):
         narration = "First sentence ends here. Second sentence must be removed."
         result = generate_script.truncate_narration_to_sentence_boundary(
             narration, len("First sentence ends here.") + 4
@@ -75,8 +75,12 @@ class NarrationLengthLimitTests(unittest.TestCase):
                 6,
             )
 
-    def test_generate_section_respects_its_per_section_character_budget(self):
-        generated = "First sentence ends here. Second sentence must be removed."
+    def test_generate_section_can_exceed_eight_thousand_characters(self):
+        sentence = (
+            "A useful detail explains the situation with clear context and careful wording. "
+        )
+        generated = sentence * 160
+        remaining_episode_budget = len(generated) + 1200
         with patch.object(
             generate_script,
             "generate_content_with_retry",
@@ -89,12 +93,25 @@ class NarrationLengthLimitTests(unittest.TestCase):
                 previous_summary="",
                 current_total=0,
                 publication_terms=[],
-                max_characters=len("First sentence ends here.") + 4,
+                max_characters=remaining_episode_budget,
                 target_total=55000,
             )
 
-        self.assertEqual(result, "First sentence ends here.")
-        self.assertLessEqual(len(result), len("First sentence ends here.") + 4)
+        self.assertGreater(len(result), 8000)
+        self.assertEqual(result, generated)
+        self.assertLessEqual(len(result), remaining_episode_budget)
+
+    def test_generation_prompt_describes_a_shared_budget_not_a_section_cap(self):
+        prompt = generate_script.make_prompt(
+            story={"title": "A grounded test topic"},
+            section_number=1,
+            previous_summary="",
+            current_total=10000,
+            max_section_characters=20000,
+            target_total=55000,
+        )
+        self.assertIn("not an independent per-section cap or target", prompt)
+        self.assertNotIn("Hard section limit:", prompt)
 
     def test_exact_fifty_thousand_characters_passes_the_final_floor(self):
         with tempfile.TemporaryDirectory() as temporary:
