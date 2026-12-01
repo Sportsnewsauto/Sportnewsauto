@@ -29,9 +29,10 @@ class FakeDatabase:
 
 
 class GenerationCheckpointTests(unittest.TestCase):
-    def test_worker_bundle_includes_description_branding_dependency(self):
+    def test_worker_bundle_includes_description_and_story_policy_dependencies(self):
         self.assertIn("generate_metadata.py", tenant_worker.SCRIPT_FILES)
         self.assertIn("podcast_description.py", tenant_worker.SCRIPT_FILES)
+        self.assertIn("news_story_policy.py", tenant_worker.SCRIPT_FILES)
 
     def test_restore_and_read_checkpoint_keeps_same_story_and_sections(self):
         story = {"title": "A test podcast story", "story_id": "story-123"}
