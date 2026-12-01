@@ -1,77 +1,91 @@
-# Podcasti AI provider fallback
+# Podcasti AI provider and local-model fallback
 
-Podcasti uses separate provider roles for script writing and sentence-level repairs.
+Podcasti uses separate routing for long-form script generation, sentence-only repair, metadata, and editorial-agent reviews. Every model response is still checked by Podcasti's own validators. No model can bypass publication-name, acronym, numeric narration, originality, or evidence checks.
 
 ## Script generation
 
-For each new script section, Podcasti tries these primary providers in order:
+For each script section, Podcasti tries:
 
-1. **Groq** — first-choice generator.
-2. **OpenRouter** — second-choice generator, restricted to the configured free NVIDIA Nemotron models.
-3. **Z.AI** — third-choice generator, fixed to `glm-4.7-flash`.
+1. **Groq** — primary hosted generator.
+2. **OpenRouter** — the `openrouter/free` router, which selects from models currently marked free. It is not pinned to one model.
+3. **Z.AI** — hosted GLM-4.7-Flash.
+4. **NVIDIA NIM** — optional Nemotron 3.5 Super VL free prototype endpoint. It requires the workspace owner's NVIDIA API key.
+5. **Local Qwen 3 8B** — CPU-only GGUF, used when the runner has enough available RAM.
+6. **Local Gemma 4 E4B** — CPU-only GGUF, used when the runner has enough available RAM.
+7. **Local Qwen 3 4B** — smaller CPU-only GGUF fallback for lower-memory runners.
 
-Only when all three primary generators fail for that section does Podcasti use the emergency full-draft fallback:
+Only after those providers fail does the worker try emergency full-section generation with **Google Gemini** and **Cloudflare Workers AI**.
 
-4. **Google Gemini**.
-5. **Cloudflare Workers AI** — fixed to Gemma 4 26B A4B: `@cf/google/gemma-4-26b-a4b-it`.
+## Targeted sentence repair
 
-## Sentence repairs
-
-When a generated section fails validation, Podcasti sends only the rejected sentence(s) to:
+Podcasti sends only the sentence(s) rejected by its validators to the repair chain:
 
 1. **Google Gemini**.
 2. **Cloudflare Workers AI**.
+3. **Local Qwen 3 4B** — first local option for focused edits.
+4. **Local Gemma 4 E4B** — a second independent local model.
+5. **Local Qwen 3 8B** — used when the runner has sufficient memory.
+6. **NVIDIA NIM**.
+7. **OpenRouter free router**.
+8. **Z.AI**.
 
-The accepted sentences in that section remain unchanged. Groq, OpenRouter and Z.AI are not used for sentence-only repairs. Gemini and Cloudflare therefore have two roles: they are the repair providers, and they are the last-resort full-section generators only after Groq, OpenRouter and Z.AI have all failed.
+Unchanged accepted sentences are kept byte-for-byte. Local-model replies are subjected to the same replacement and narration validators as hosted-model replies.
 
-Metadata generation keeps its own independent fallback chain; it does not use the script-section routing above.
+## Metadata and editorial agents
 
-Cloudflare's previous `@cf/zai-org/glm-4.7-flash` Workers AI model was retired on November 20, 2026. Podcasti now calls the supported Gemma 4 model through Cloudflare's OpenAI-compatible chat-completions endpoint. The Z.AI integration remains on its separate Z.AI-hosted GLM model. Podcasti does not dynamically select other Cloudflare models or silently switch to paid models.
+Metadata generation has its own bounded chain: Groq, Gemini, OpenRouter, Cloudflare Workers AI, Z.AI, NVIDIA NIM, then the local Qwen/Gemma models.
 
-## Connect Cloudflare Workers AI
+Topic Researcher, Evidence Checker, Originality Reviewer, Script Editor, Metadata Editor, Final Quality Gate and Thumbnail Reviewer can use the configured repair pool where their tasks call for AI review. Existing deterministic validation and thumbnail safeguards remain active.
 
-1. Find the Account ID in your Cloudflare dashboard.
-2. Create an account API token with **Workers AI Read** and **Workers AI Edit** permissions.
-3. In Podcasti, open Dashboard → API Connections.
-4. Find **Cloudflare Workers AI · Gemma 4 backup**.
-5. Enter the Account ID and API token, save, then verify the connection.
+## Local open-weight models — no API key
 
-Cloudflare Workers Free includes **10,000 Neurons per day** across the account. It resets at 00:00 UTC, and usage is shared with other Workers AI activity on the same account. This Gemma 4 model is priced at **$0.10 per million input tokens** and **$0.30 per million output tokens**. On Workers Free, requests stop when the daily included allocation is exhausted. On Workers Paid, usage beyond the included allocation is billed at **$0.011 per 1,000 Neurons**. No paid plan or billing change is made by this code update. Monitor consumption in Cloudflare's Workers AI dashboard.
+The multi-tenant worker optionally installs the CPU wheel for `llama-cpp-python`. When available, Podcasti downloads one quantized GGUF file on demand from the public model repository and runs inference inside the GitHub Actions worker. No account API key is needed for this local path, and the inference prompt is not sent to a remote AI provider.
 
-## Connect Z.AI
+| Model | Downloaded quantization | Approximate file size | Role |
+|---|---|---:|---|
+| Qwen 3 4B | Q4_K_M | 2.5 GB | Sentence repair, smaller-runner fallback |
+| Gemma 4 E4B IT | Q4_0 | 4.59 GB | Independent generation and editorial review |
+| Qwen 3 8B | Q4_K_M | 5.03 GB | Stronger local script generation and review |
 
-1. Create an API key from the [official Z.AI API Keys page](https://z.ai/manage-apikey/apikey-list).
-2. In Podcasti, open Dashboard → API Connections.
-3. Find **Z.AI · Free GLM-4.7-Flash backup**.
-4. Paste the API key, save, then verify the connection.
+Model sources:
+- [Qwen 3 4B GGUF](https://huggingface.co/Qwen/Qwen3-4B-GGUF)
+- [Qwen 3 8B GGUF](https://huggingface.co/Qwen/Qwen3-8B-GGUF)
+- [Gemma 4 E4B IT GGUF](https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF)
 
-The fixed `glm-4.7-flash` model is listed with free input and output pricing by Z.AI. Z.AI's available rate limits can depend on the account and are shown in its dashboard; do not assume unlimited or guaranteed throughput. The verification button sends a minimal one-token request to the selected free model.
+The published GGUF model repositories list Apache 2.0 licensing. Keep each model's accompanying license and notices with any separate redistribution of the weights.
 
-## Connect OpenRouter
+### Memory and disk safeguards
 
-1. Create an API key at https://openrouter.ai/settings/keys.
-2. In Podcasti, open Dashboard → API Connections.
-3. Find **OpenRouter · Free Nemotron backup**.
-4. Paste the API key, save, then verify the connection.
+The models are not loaded together. Podcasti closes the current model before switching to another and keeps only one managed GGUF file in the worker cache. It checks free memory and disk before loading or downloading a model. If the worker cannot safely fit a model, that model is skipped and the fallback chain continues. This matters because standard GitHub-hosted Linux runners have different resource limits depending on repository visibility: current documentation lists 4 CPUs and 16 GB RAM for public repositories, and 2 CPUs and 8 GB RAM for private repositories.
 
-The OpenRouter fallback is restricted to the two `:free` NVIDIA Nemotron model IDs listed above. Its free account quota has been 50 requests per day, with per-minute limits. Failed attempts may count against the quota. Free endpoints may log prompts and completions for safety and service improvement.
+The local CPU path will be slower than a hosted inference API, especially for long narration. It is an emergency/repair fallback, not a promise of unlimited throughput. The worker continues using hosted providers if the optional CPU runtime cannot be installed or a model cannot be loaded.
 
-## Credential security and workspace isolation
+## NVIDIA NIM hosted fallback
 
-All provider credentials are encrypted using Podcasti's existing server-side AES-256-GCM credential vault. The browser does not receive saved secrets. Each workspace must connect and verify its own keys. The worker only passes credentials marked as verified for that workspace into its generation process; it does not borrow another workspace's API keys.
+To enable the additional hosted Nemotron option:
 
-The Cloudflare Account ID is stored in the same encrypted credential bundle as that workspace's Cloudflare API token. Z.AI and OpenRouter keys are separately encrypted per workspace.
+1. Generate an API key on [NVIDIA Build](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/deploy).
+2. Open Podcasti → Dashboard → API Connections.
+3. Save and verify **NVIDIA NIM · Free Nemotron endpoint**.
 
-Do not send confidential, personal, customer, or otherwise sensitive information through a third-party free AI endpoint. Review each provider's current data-handling terms before using it for production content.
+NVIDIA currently marks this model endpoint as a free prototype. It is hosted inference, not a local model; account limits and availability can change. It is optional and separate from the no-key local models.
 
-## Failure handling and operating limits
+## OpenRouter free routing
 
-- Groq, OpenRouter and Z.AI are tried first for each new script section. Gemini and Cloudflare are attempted for full-section generation only after all three primary generators fail.
-- For validation repairs, Gemini is tried before Cloudflare, and only the failed sentence(s) are sent for correction. Unaffected accepted narration is preserved.
-- Metadata generation uses a separate, independent fallback chain.
-- Provider retries are bounded.
-- Authentication, permission, and configuration errors move to the next configured provider rather than entering endless retry loops.
-- HTTP 429 responses stop retries for that provider so the worker does not waste requests against an exhausted free quota.
-- API keys are never written to logs.
-- These providers do not independently schedule, start, or publish episodes. They run only inside an already-authorized Podcasti generation job.
-- Free quotas, availability, and account limits are controlled by the providers and may change. Additional providers improve fallback coverage but do not guarantee unlimited free production capacity.
+OpenRouter is called with its `openrouter/free` model alias, rather than a brittle hard-coded list of individual free model IDs. The router only selects model routes marked free by OpenRouter. Free routing can change as models and provider availability change; 429 responses disable OpenRouter for the remainder of that worker process.
+
+## Workspace isolation and credential security
+
+All hosted provider credentials are encrypted using Podcasti's server-side AES-256-GCM credential vault. Each workspace must connect and verify its own keys. Only verified credentials belonging to the active workspace enter its subprocess environment. The worker never borrows another workspace's keys or passes platform secrets to customer pipelines.
+
+Local models do not use or store customer API credentials. Their public model files are cached under the worker's temporary model-cache directory and are not uploaded to Spreaker or Supabase.
+
+Free hosted endpoints may process prompts under their own service terms. Do not send confidential or sensitive material to a hosted provider unless its data-handling terms have been reviewed.
+
+## Failure handling
+
+- Provider retries are bounded. Authentication, permission, quota and model-availability failures move to the next provider.
+- HTTP 429 responses stop retries for that provider in the current worker process.
+- Local-model download, disk, memory or inference failures are logged without exposing credentials and move to the next fallback.
+- The AI models do not decide whether unsupported facts are acceptable. Podcasti's validators remain the final gate.
+- No provider independently schedules, starts or publishes episodes.

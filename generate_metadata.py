@@ -13,12 +13,14 @@ from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
     generate_zai_content,
+    generate_nvidia_nim_content,
     is_provider_quota_error,
     disable_provider_for_run,
     provider_enabled_for_run,
     parse_gemini_api_keys,
     generate_gemini_content,
 )
+from local_model_fallback import LOCAL_PROVIDER_MODELS, generate_local_model_content, local_model_providers
 
 
 ROOT = Path(__file__).resolve().parent
@@ -228,7 +230,7 @@ def is_permanent_error(exc):
 
 
 def generate_metadata(client, prompt, publication_terms=None):
-    """Generate metadata with bounded Groq -> Gemini -> OpenRouter -> Cloudflare -> Z.AI fallback."""
+    """Generate metadata with hosted NVIDIA and local Qwen/Gemma fallbacks."""
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_keys = parse_gemini_api_keys(
         os.getenv("GEMINI_API_KEY"),
@@ -238,6 +240,8 @@ def generate_metadata(client, prompt, publication_terms=None):
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
     zai_key = os.getenv("ZAI_API_KEY")
+    nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY")
+    local_providers = local_model_providers("generation")
     last_provider_error = None
     required_fields = ("title", "description", "tags")
     provider_configuration = (
@@ -246,6 +250,8 @@ def generate_metadata(client, prompt, publication_terms=None):
         ("openrouter", "OpenRouter", bool(openrouter_key)),
         ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
         ("zai", "Z.AI", bool(zai_key)),
+        ("nvidia_nim", "NVIDIA NIM", bool(nvidia_nim_key)),
+        *tuple((provider, LOCAL_PROVIDER_MODELS[provider]["label"], True) for provider in local_providers),
     )
     configured_providers = [label for key, label, configured in provider_configuration
                              if configured and provider_enabled_for_run(key)]
@@ -398,7 +404,7 @@ def generate_metadata(client, prompt, publication_terms=None):
     if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
             print(
-                "Trying OpenRouter's free Nemotron fallback for metadata.",
+                "Trying OpenRouter's dynamic free-model router for metadata.",
                 flush=True,
             )
             metadata = generate_validated_metadata_with_repair(
@@ -476,6 +482,65 @@ def generate_metadata(client, prompt, publication_terms=None):
                 flush=True,
             )
 
+    if nvidia_nim_key and provider_enabled_for_run("nvidia_nim"):
+        try:
+            print("Trying NVIDIA NIM's free open-weight model for metadata.", flush=True)
+            metadata = generate_validated_metadata_with_repair(
+                "NVIDIA NIM",
+                lambda current_prompt: parse_metadata_json(
+                    generate_nvidia_nim_content(
+                        current_prompt,
+                        nvidia_nim_key,
+                        temperature=0.4,
+                        max_tokens=2500,
+                        required_json_fields=required_fields,
+                    ).text,
+                    "NVIDIA NIM",
+                ),
+                prompt,
+                publication_terms,
+            )
+            return metadata
+        except Exception as exc:
+            disable_provider_for_run("nvidia_nim")
+            last_provider_error = exc
+            print(
+                f"NVIDIA NIM metadata unavailable ({type(exc).__name__}); moving to local models.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    for local_provider in local_providers:
+        if not provider_enabled_for_run(local_provider):
+            continue
+        label = LOCAL_PROVIDER_MODELS[local_provider]["label"]
+        try:
+            print(f"Trying {label} locally for episode metadata.", flush=True)
+            metadata = generate_validated_metadata_with_repair(
+                label,
+                lambda current_prompt, provider=local_provider: parse_metadata_json(
+                    generate_local_model_content(
+                        current_prompt,
+                        provider,
+                        temperature=0.35,
+                        max_tokens=2500,
+                    ).text,
+                    label,
+                ),
+                prompt,
+                publication_terms,
+            )
+            print(f"{label} generated and passed metadata validation.", flush=True)
+            return metadata
+        except Exception as exc:
+            disable_provider_for_run(local_provider)
+            last_provider_error = exc
+            print(
+                f"{label} metadata unavailable ({type(exc).__name__}); trying the next local model.",
+                file=sys.stderr,
+                flush=True,
+            )
+
     raise RuntimeError(
         "All configured AI providers failed to generate podcast metadata. "
         "Check provider quotas, API keys, and connection status."
@@ -496,10 +561,12 @@ def main():
     if not (
         gemini_keys or groq_api_key or openrouter_api_key
         or (cloudflare_token and cloudflare_account_id) or zai_key
+        or os.getenv("NVIDIA_NIM_API_KEY")
+        or local_model_providers("generation")
     ):
         raise RuntimeError(
             "Connect and verify at least one AI provider: Groq, Google Gemini, "
-            "OpenRouter, Cloudflare Workers AI, or Z.AI."
+            "OpenRouter, Cloudflare Workers AI, Z.AI, NVIDIA NIM, or local Qwen/Gemma models."
         )
 
     if not STORY_FILE.exists():

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-type Provider = "spreaker" | "groq" | "gemini" | "openrouter" | "cloudflare_ai" | "zai";
+type Provider = "spreaker" | "groq" | "gemini" | "openrouter" | "cloudflare_ai" | "zai" | "nvidia_nim";
 type Connection = { provider: Provider; status: string; masked_suffix: string; updated_at: string; has_backup_key?: boolean };
 type SpreakerShow = { show_id: string; title: string; site_url: string };
 
@@ -11,9 +11,10 @@ const providerInfo: Record<Provider, { title: string; description: string; place
   spreaker: { title: "Spreaker", description: "Connect your Spreaker account using secure OAuth, then choose the show for this workspace.", placeholder: "Optional legacy access-token fallback" },
   groq: { title: "Groq", description: "API key used for episode script and metadata generation.", placeholder: "Paste your Groq API key", keyUrl: "https://console.groq.com/keys", keyLinkLabel: "Get Groq API key ↗" },
   gemini: { title: "Google Gemini", description: "Primary and optional backup API keys for script and metadata generation. Podcasti rotates to the backup when the primary key reaches quota or is rejected.", placeholder: "Paste your primary Gemini API key", keyUrl: "https://aistudio.google.com/api-keys", keyLinkLabel: "Get Gemini API key ↗" },
-  openrouter: { title: "OpenRouter · Free Nemotron backup", description: "Third fallback for scripts and episode metadata. Uses only free NVIDIA Nemotron open-weight models; the current free plan allows 50 requests per day. Free endpoints may log prompts for safety and product improvement, so do not send confidential or personal information.", placeholder: "Paste your OpenRouter API key (sk-or-…)", keyUrl: "https://openrouter.ai/settings/keys", keyLinkLabel: "Get OpenRouter API key ↗" },
+  openrouter: { title: "OpenRouter · Free model router", description: "Fallback for scripts, targeted repairs and metadata. Uses OpenRouter’s openrouter/free router to select from currently available zero-cost models that support text chat. Free-provider quotas and availability vary; some endpoints may log prompts for safety and service improvement, so do not send confidential or personal information.", placeholder: "Paste your OpenRouter API key (sk-or-…)", keyUrl: "https://openrouter.ai/settings/keys", keyLinkLabel: "Get OpenRouter API key ↗" },
   cloudflare_ai: { title: "Cloudflare Workers AI · Gemma 4 backup", description: "Fourth fallback using Cloudflare-hosted Gemma 4 26B A4B. Workers Free includes 10,000 Neurons per day, shared across this Cloudflare account. On Workers Free, requests stop when the daily allocation is exhausted; on Workers Paid, usage above the included allocation is metered. Use an account-scoped API token with Workers AI Read and Edit permissions.", placeholder: "Paste your Cloudflare API token", keyUrl: "https://developers.cloudflare.com/workers-ai/get-started/rest-api/", keyLinkLabel: "Get Cloudflare API token & Account ID ↗" },
-  zai: { title: "Z.AI · Free GLM-4.7-Flash backup", description: "Fifth fallback for scripts and metadata. GLM-4.7-Flash input and output are listed as free. Rate limits are displayed in your Z.AI account and may vary.", placeholder: "Paste your Z.AI API key", keyUrl: "https://z.ai/manage-apikey/apikey-list", keyLinkLabel: "Get Z.AI API key ↗" },
+  zai: { title: "Z.AI · Free GLM-4.7-Flash backup", description: "Fallback for scripts, repairs and metadata. Free availability and rate limits depend on your Z.AI account.", placeholder: "Paste your Z.AI API key", keyUrl: "https://z.ai/manage-apikey/apikey-list", keyLinkLabel: "Get Z.AI API key ↗" },
+  nvidia_nim: { title: "NVIDIA NIM · Free Nemotron endpoint", description: "Optional hosted fallback for script generation, targeted repairs and metadata. NVIDIA currently lists the Nemotron 3.5 Super VL endpoint as a free prototype; availability and trial limits can change. Requires your own NVIDIA API key.", placeholder: "Paste your NVIDIA API key", keyUrl: "https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/deploy", keyLinkLabel: "Get NVIDIA API key ↗" },
 };
 
 export default function IntegrationManager() {
@@ -22,7 +23,7 @@ export default function IntegrationManager() {
   const [shows, setShows] = useState<SpreakerShow[]>([]);
   const [selectedShow, setSelectedShow] = useState("");
   const [showBusy, setShowBusy] = useState(false);
-  const [secrets, setSecrets] = useState<Record<Provider, string>>({ spreaker: "", groq: "", gemini: "", openrouter: "", cloudflare_ai: "", zai: "" });
+  const [secrets, setSecrets] = useState<Record<Provider, string>>({ spreaker: "", groq: "", gemini: "", openrouter: "", cloudflare_ai: "", zai: "", nvidia_nim: "" });
   const [geminiBackupSecret, setGeminiBackupSecret] = useState("");
   const [cloudflareAccountId, setCloudflareAccountId] = useState("");
   const [spreakerClientId, setSpreakerClientId] = useState("");
@@ -243,7 +244,11 @@ export default function IntegrationManager() {
       </div>
       {connectionFor("spreaker") && <p className="integration-saved">Spreaker setup: <strong>{connectionFor("spreaker")?.status === "connected" ? "Account connected" : "App credentials saved"}</strong>{connectionFor("spreaker")?.status === "connected" && <> · Access token stored securely (•••• {connectionFor("spreaker")?.masked_suffix})</>}</p>}
     </div>
-    {(["groq", "gemini", "openrouter", "cloudflare_ai", "zai"] as const).map(provider => {
+    <div className="integration-card">
+      <div className="integration-heading"><div><h2>Local open-weight models · no API key</h2><p>Podcasti can run Qwen three four billion, Qwen three eight billion and Gemma four E4B directly on the worker CPU. It downloads only the model needed, keeps one model in memory at a time, and uses available RAM to choose which models are safe to run. This is a local fallback, not a hosted API connection.</p></div><span className="status">Automatic when runner supports it</span></div>
+      <p className="microcopy">The Qwen models use Apache two point zero; this Gemma GGUF conversion is also published under Apache two point zero. Model downloads require internet access, but inference runs locally without sending the prompt to an AI provider.</p>
+    </div>
+    {(["groq", "gemini", "openrouter", "cloudflare_ai", "zai", "nvidia_nim"] as const).map(provider => {
       const info = providerInfo[provider];
       const saved = connectionFor(provider);
       return <div className="integration-card" key={provider}>

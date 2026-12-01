@@ -1,7 +1,7 @@
-"""OpenRouter fallback using explicitly free, open-weight Nemotron models.
+"""Hosted and open-weight AI provider helpers for Podcasti.
 
-This module deliberately calls only :free model variants. It does not fall
-back to paid models and does not require an OpenRouter credit balance.
+OpenRouter uses its dynamic free-model router; NVIDIA NIM is an optional hosted
+prototype endpoint. Local Qwen/Gemma inference is implemented separately.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import requests
 # A quota/auth failure disables that provider for remaining sections, rather than
 # hammering it again for every newly generated section.
 RUN_DISABLED_PROVIDERS: set[str] = set()
-SUPPORTED_PROVIDER_NAMES = frozenset({"groq", "gemini", "openrouter", "cloudflare_ai", "zai"})
+SUPPORTED_PROVIDER_NAMES = frozenset({"groq", "gemini", "openrouter", "cloudflare_ai", "zai", "nvidia_nim", "local_qwen3_4b", "local_gemma4_e4b", "local_qwen3_8b"})
 
 
 def disable_provider_for_run(provider: str) -> None:
@@ -33,10 +33,7 @@ def provider_enabled_for_run(provider: str) -> bool:
 
 
 OPENROUTER_CHAT_COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_FREE_MODELS = (
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-)
+OPENROUTER_FREE_ROUTER_MODEL = "openrouter/free"
 OPENROUTER_MAX_ATTEMPTS = 2
 AI_PROVIDER_REQUEST_TIMEOUT = (15, 120)
 
@@ -173,7 +170,7 @@ def generate_openrouter_content(
                     "X-Title": "Podcasti",
                 },
                 json={
-                    "models": list(OPENROUTER_FREE_MODELS),
+                    "model": OPENROUTER_FREE_ROUTER_MODEL,
                     "messages": [{"role": "user", "content": current_prompt}],
                     "temperature": temperature,
                     "max_tokens": max_tokens,
@@ -283,6 +280,8 @@ def _generate_openai_compatible_content(
                     "messages": [{"role": "user", "content": current_prompt}],
                     "temperature": temperature,
                     "max_tokens": max_tokens,
+                    "stream": False,
+                    **({"reasoning_effort": "low"} if provider_name == "NVIDIA NIM" else {}),
                 },
                 timeout=AI_PROVIDER_REQUEST_TIMEOUT,
             )
@@ -386,6 +385,32 @@ def generate_zai_content(
         ZAI_CHAT_COMPLETIONS_URL,
         api_key,
         ZAI_MODEL,
+        prompt,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        required_json_fields=required_json_fields,
+    )
+
+
+
+NVIDIA_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+NVIDIA_NIM_CHAT_COMPLETIONS_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+
+def generate_nvidia_nim_content(
+    prompt: str,
+    api_key: str,
+    *,
+    temperature: float = 0.55,
+    max_tokens: int = 3500,
+    required_json_fields: tuple[str, ...] | None = None,
+):
+    """Call NVIDIA's explicitly free prototype endpoint with a fixed open-weight model."""
+    return _generate_openai_compatible_content(
+        "NVIDIA NIM",
+        NVIDIA_NIM_CHAT_COMPLETIONS_URL,
+        api_key,
+        NVIDIA_NIM_MODEL,
         prompt,
         temperature=temperature,
         max_tokens=max_tokens,
