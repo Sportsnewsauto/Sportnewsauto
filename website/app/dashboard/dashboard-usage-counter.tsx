@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getLocalDayBounds } from "@/lib/timezone";
 
 type DashboardUsageCounterProps = {
+  metric: "generated" | "published";
   initialCount: number | null;
   initialCheckedAt: string;
   initialError?: boolean;
@@ -13,6 +14,7 @@ type DashboardUsageCounterProps = {
 };
 
 export default function DashboardUsageCounter({
+  metric,
   initialCount,
   initialCheckedAt,
   initialError = false,
@@ -41,22 +43,28 @@ export default function DashboardUsageCounter({
       }
 
       const bounds = getLocalDayBounds(timezone);
-      const { count: publishedCount, error } = await supabase
+      const baseQuery = supabase
         .from("episodes")
         .select("id", { count: "exact", head: true })
-        .eq("owner_id", user.id)
-        .eq("status", "published")
-        .not("published_at", "is", null)
-        .gte("published_at", bounds.start.toISOString())
-        .lt("published_at", bounds.end.toISOString());
+        .eq("owner_id", user.id);
+      const { count: episodeCount, error } = metric === "generated"
+        ? await baseQuery
+            .not("generated_at", "is", null)
+            .gte("generated_at", bounds.start.toISOString())
+            .lt("generated_at", bounds.end.toISOString())
+        : await baseQuery
+            .eq("status", "published")
+            .not("published_at", "is", null)
+            .gte("published_at", bounds.start.toISOString())
+            .lt("published_at", bounds.end.toISOString());
 
       if (!active) return;
-      if (error || publishedCount === null) {
+      if (error || episodeCount === null) {
         setRefreshError(true);
         return;
       }
 
-      setCount(publishedCount);
+      setCount(episodeCount);
       setLastUpdated(new Date().toISOString());
       setRefreshError(false);
     }
@@ -76,7 +84,7 @@ export default function DashboardUsageCounter({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onVisibilityChange);
     };
-  }, [supabase, timezone]);
+  }, [supabase, timezone, metric]);
 
   const updatedLabel = lastUpdated
     ? new Intl.DateTimeFormat("en-KE", {
@@ -95,7 +103,7 @@ export default function DashboardUsageCounter({
           ? "Live update unavailable — showing the last verified count."
           : updatedLabel
             ? `Live · updated at ${updatedLabel} · ${timezone}`
-            : "Checking the latest published count…"}
+            : `Checking the latest ${metric === "generated" ? "generated" : "published"} count…`}
         {isUnlimitedAccess ? " · Unlimited access" : ""}
       </small>
     </>
