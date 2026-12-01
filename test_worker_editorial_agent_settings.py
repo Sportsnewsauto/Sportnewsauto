@@ -85,6 +85,56 @@ class EditorialAgentWorkerTests(unittest.TestCase):
         self.assertEqual(body["payload"]["generation_checkpoint"], checkpoint)
         self.assertIn("saved script", body["last_error"])
 
+    def test_research_retry_restores_generation_in_progress_for_existing_checkpoint(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        db = StubDB()
+        payload = {
+            "generation_in_progress": False,
+            "generation_checkpoint": {
+                "story": {"title": "Saved story"},
+                "sections": [],
+                "minimum_narration_characters": 5000,
+                "conclusion_completed": False,
+                "script_complete": False,
+            },
+            "generation_retry_count": 1,
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            workdir = Path(temporary)
+            output = workdir / "output"
+            output.mkdir()
+            (output / "selected_story.json").write_text(
+                json.dumps({"title": "Saved story"}), encoding="utf-8"
+            )
+
+            with patch.object(
+                tenant_worker.subprocess,
+                "run",
+                side_effect=tenant_worker.subprocess.CalledProcessError(1, ["editorial_agents.py", "research"]),
+            ):
+                with self.assertRaises(tenant_worker.subprocess.CalledProcessError):
+                    tenant_worker.run_editorial_agent_stage(
+                        "research",
+                        db,
+                        "job-1",
+                        payload,
+                        workdir,
+                        {"PATH": "/usr/bin"},
+                        5000,
+                    )
+
+        self.assertTrue(payload["generation_in_progress"])
+        self.assertEqual(len(db.patches), 1)
+        body = db.patches[0][2]
+        self.assertTrue(body["payload"]["generation_in_progress"])
+        self.assertEqual(body["payload"]["generation_retry_count"], 1)
+        self.assertEqual(body["payload"]["generation_checkpoint"]["story"]["title"], "Saved story")
+
     def test_editorial_agent_environment_never_contains_platform_credentials(self):
         environment = {
             "PATH": "/usr/bin",
