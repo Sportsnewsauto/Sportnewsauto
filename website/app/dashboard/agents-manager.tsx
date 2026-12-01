@@ -47,8 +47,8 @@ const CATALOG: Array<{
     icon: "↗",
     name: "Audience Growth Analyst",
     description: "Studies episode performance and identifies what is attracting listeners.",
-    inputs: "This account's Spreaker statistics and episode history",
-    outcome: "Weekly performance report and growth experiments",
+    inputs: "Spreaker statistics through deterministic, non-AI reporting only until written AI-use permission is recorded",
+    outcome: "Weekly metrics report; AI insights remain blocked pending Spreaker permission",
   },
   {
     agent_key: "trend_scout",
@@ -94,7 +94,7 @@ const CATALOG: Array<{
     agent_key: "spreaker_account_manager",
     icon: "◉",
     name: "Spreaker Account Manager",
-    description: "Maintains this workspace's Spreaker show and episode information using only Spreaker's documented API.",
+    description: "Prepares safe, account-scoped Spreaker checks and owner-approved actions through the documented API; AI processing of Spreaker data stays blocked pending written permission.",
     inputs: "This account's encrypted Spreaker OAuth connection and verified Show ID",
     outcome: "Account health checks, metadata proposals and approved draft creation",
   },
@@ -207,6 +207,11 @@ export default function AgentsManager() {
         <p>{executionReady
           ? "Agent preferences are saved. Scheduled and manual agent execution is available."
           : "This release saves account-specific agent preferences and access controls. The background agent runner is not connected yet, so enabling an agent here does not start research, manage Spreaker, submit directories or publish social posts. Those actions will be wired to a separate workflow before agents are run."}</p>
+      </div>
+
+      <div className="agent-spreaker-ai-warning" role="note">
+        <strong>Spreaker AI-data permission is not confirmed</strong>
+        <p>Spreaker&apos;s published Terms include restrictions on using Spreaker data in connection with AI technologies. Until Spreaker gives written permission for the specific use, no agent may send Spreaker statistics, show or episode metadata, listener information or audio to Gemini, Groq, or another AI provider. Growth reports using Spreaker data must remain deterministic and non-AI. Do not enable AI-assisted Spreaker analysis or content changes yet.</p>
       </div>
 
       <div className="agent-catalog">
