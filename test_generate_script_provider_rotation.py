@@ -35,7 +35,7 @@ class SectionProviderRotationTests(unittest.TestCase):
                 provider="groq",
             ),
             SimpleNamespace(
-                text='["Federal investigators said she was arrested."]',
+                text='["Federal Bureau of Investigation"]',
                 provider="gemini",
             ),
             SimpleNamespace(
@@ -74,7 +74,7 @@ class SectionProviderRotationTests(unittest.TestCase):
                 publication_terms=[],
             )
 
-        self.assertEqual(repaired, "Federal investigators said she was arrested.")
+        self.assertEqual(repaired, "The Federal Bureau of Investigation reported that she was arrested.")
         self.assertEqual(next_section, "The search ended at sunrise.")
         self.assertEqual(observed_exclusions, [
             (set(), "generation"),
@@ -82,6 +82,46 @@ class SectionProviderRotationTests(unittest.TestCase):
             (set(), "generation"),
         ])
         self.assertEqual(RUN_DISABLED_PROVIDERS, set())
+
+    def test_generate_section_repairs_only_exact_tokens_and_preserves_the_rest(self):
+        draft = (
+            "The US team won 3-1 after a difficult match with several late chances."
+        )
+        responses = iter([
+            SimpleNamespace(text=draft, provider="groq"),
+            SimpleNamespace(text='["United States", "three to one"]', provider="gemini"),
+        ])
+        prompts = []
+
+        def fake_generate(_client, prompt, **kwargs):
+            prompts.append((prompt, kwargs["provider_role"]))
+            return next(responses)
+
+        with patch.object(
+            generate_script,
+            "generate_content_with_retry",
+            side_effect=fake_generate,
+        ), patch.object(generate_script, "write_generation_activity"):
+            result = generate_script.generate_section(
+                None,
+                {"title": "Test story"},
+                1,
+                "",
+                0,
+                publication_terms=[],
+            )
+
+        self.assertEqual(
+            result,
+            "The United States team won three to one after a difficult match with several late chances.",
+        )
+        self.assertEqual([role for _prompt, role in prompts], ["generation", "repair"])
+        repair_prompt = prompts[1][0]
+        self.assertIn('"exact_token_to_replace": "US"', repair_prompt)
+        self.assertIn('"exact_token_to_replace": "3-1"', repair_prompt)
+        self.assertNotIn("Do not return the sentence", "")  # prompt is token-only, not a sentence rewrite
+        self.assertIn("Do not return the sentence, paragraph, section, or full script.", repair_prompt)
+        self.assertNotIn("The US team won 3-1 after a difficult match with several late chances.", repair_prompt)
 
     def test_script_generation_prefers_groq_openrouter_and_zai_before_emergency_fallbacks(self):
         with patch.dict(
