@@ -484,13 +484,45 @@ def workspace_narration_limits(
     settings: dict[str, Any], workspace_plan: str
 ) -> tuple[int, int, int]:
     """Return this workspace's target, required floor, and hard ceiling."""
-    if workspace_plan == "free":
-        return 5000, 5000, 5000
-    minimum_required = 50000
-    maximum_allowed = 60000
-    target = int(settings.get("minimum_narration_characters") or 55000)
+    if workspace_plan in {"admin", "lifetime"}:
+        minimum_required, default_target, maximum_allowed = 50000, 55000, 60000
+    elif workspace_plan in {"pro", "business"}:
+        minimum_required, default_target, maximum_allowed = 15000, 20000, 25000
+    else:
+        minimum_required, default_target, maximum_allowed = 5000, 6000, 7500
+
+    try:
+        target = int(settings.get("minimum_narration_characters") or default_target)
+    except (TypeError, ValueError):
+        target = default_target
     target = min(maximum_allowed, max(minimum_required, target))
     return target, minimum_required, maximum_allowed
+
+
+def rebase_generation_checkpoint_limits(
+    checkpoint: dict[str, Any],
+    target: int,
+    minimum_required: int,
+    maximum_allowed: int,
+) -> dict[str, Any]:
+    """Keep accepted text, but replace stale limits with the workspace's current plan."""
+    rebased = dict(checkpoint)
+    try:
+        previous_maximum = int(checkpoint.get("maximum_narration_characters") or maximum_allowed)
+    except (TypeError, ValueError):
+        previous_maximum = maximum_allowed
+
+    if previous_maximum > maximum_allowed:
+        rebased["previous_maximum_narration_characters"] = previous_maximum
+    else:
+        rebased.pop("previous_maximum_narration_characters", None)
+
+    rebased.update({
+        "minimum_narration_characters": target,
+        "minimum_required_narration_characters": minimum_required,
+        "maximum_narration_characters": maximum_allowed,
+    })
+    return rebased
 
 
 def covered_history(db: SupabaseRest, owner_id: str) -> dict[str, list[str]]:
@@ -1009,6 +1041,9 @@ def read_generation_checkpoint(
         "maximum_narration_characters": int(
             progress.get("maximum_narration_characters") or 60000
         ) if isinstance(progress, dict) else 60000,
+        "previous_maximum_narration_characters": int(
+            progress.get("previous_maximum_narration_characters") or 0
+        ) if isinstance(progress, dict) else 0,
         "conclusion_completed": conclusion_completed,
         "script_complete": bool(checkpoint_valid and script_path.exists() and conclusion_completed),
         "checkpoint_valid": checkpoint_valid,
@@ -1047,6 +1082,10 @@ def restore_generation_checkpoint(workdir: Path, checkpoint: dict[str, Any]) -> 
         "sections": sections,
         "conclusion_completed": bool(checkpoint.get("conclusion_completed")),
     }
+    if checkpoint.get("previous_maximum_narration_characters"):
+        progress["previous_maximum_narration_characters"] = int(
+            checkpoint["previous_maximum_narration_characters"]
+        )
     (episode_dir / "sections_progress.json").write_text(
         json.dumps(progress, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -1438,15 +1477,16 @@ def run_pipeline(
             generation_checkpoint = None
 
         if generation_checkpoint:
-            checkpoint_minimum = int(
-                generation_checkpoint.get("minimum_narration_characters") or minimum_narration_characters
-            )
-            minimum_narration_characters = min(
+            generation_checkpoint = rebase_generation_checkpoint_limits(
+                generation_checkpoint,
+                minimum_narration_characters,
+                minimum_required_narration_characters,
                 maximum_narration_characters,
-                max(minimum_required_narration_characters, checkpoint_minimum),
             )
+            job_payload["generation_checkpoint"] = generation_checkpoint
             config["minimum_narration_characters"] = minimum_narration_characters
             config["minimum_required_narration_characters"] = minimum_required_narration_characters
+            config["maximum_narration_characters"] = maximum_narration_characters
             story = restore_generation_checkpoint(workdir, generation_checkpoint)
             promotion_reason = promotional_story_reason(story)
             if promotion_reason:

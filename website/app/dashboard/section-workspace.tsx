@@ -31,7 +31,7 @@ const defaultSettings: WorkspaceSettings = {
   country: "KE",
   spreaker_show_id: "",
   timezone: "Africa/Nairobi",
-  minimum_narration_characters: 55000,
+  minimum_narration_characters: 6000,
   tts_provider: "kokoro",
   tts_voice: "af_bella",
   publishing_mode: "automatic",
@@ -121,8 +121,9 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         workspace?.subscription_status === "active" &&
         expiry > Date.now()
       );
-      const planLimit = paidWorkspace ? 60000 : 5000;
-      const planMinimum = paidWorkspace ? 50000 : 5000;
+      const planLimit = fullAccessWorkspace ? 60000 : paidWorkspace ? 25000 : 7500;
+      const planMinimum = fullAccessWorkspace ? 50000 : paidWorkspace ? 15000 : 5000;
+      const planDefault = fullAccessWorkspace ? 55000 : paidWorkspace ? 20000 : 6000;
       setIsAdmin(fullAccessWorkspace);
       setIsPaid(paidWorkspace && !fullAccessWorkspace);
       setScriptMinimum(planMinimum);
@@ -137,7 +138,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
           ...defaultSettings,
           ...data,
           minimum_narration_characters: Math.min(
-            Math.max(Number(data.minimum_narration_characters || (paidWorkspace ? 55000 : 5000)), planMinimum),
+            Math.max(Number(data.minimum_narration_characters || planDefault), planMinimum),
             planLimit,
           ),
           tts_voice: voiceExists && (fullAccessWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
@@ -146,7 +147,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
             : defaultSettings.publishing_interval_hours,
         });
       } else {
-        setForm({ ...defaultSettings, minimum_narration_characters: paidWorkspace ? 55000 : 5000, tts_voice: "af_bella" });
+        setForm({ ...defaultSettings, minimum_narration_characters: planDefault, tts_voice: "af_bella" });
       }
       setLoading(false);
     }
@@ -175,7 +176,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         form.minimum_narration_characters < scriptMinimum ||
         form.minimum_narration_characters > scriptLimit)
     ) {
-      setError(`Your current plan allows a maximum of ${scriptLimit.toLocaleString()} script characters.`);
+      setError(`Your current plan allows a script target from ${scriptMinimum.toLocaleString()} to ${scriptLimit.toLocaleString()} characters.`);
       setSaving(false);
       return;
     }
@@ -257,7 +258,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
               onChange={e => update("minimum_narration_characters", Number(e.target.value))}
             />
           </label>
-          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts are capped at 5,000 narration characters per episode." : "Paid, admin and lifetime accounts can set their own target from 50,000 to 60,000 narration characters per episode. Podcasti generates a buffer and enforces the 60,000-character ceiling."} Each workspace keeps its own script-length setting. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
+          <p className="microcopy">{scriptMinimum === 5000 ? "Free accounts require at least 5,000 narration characters. The default target is 6,000 and the hard maximum is 7,500 per episode; the one-lifetime-episode allowance is unchanged." : scriptMinimum === 15000 ? "Pro and Business accounts require at least 15,000 narration characters. The default target is 20,000 and the hard maximum is 25,000 per episode." : "Admin and Lifetime promotional accounts require at least 50,000 narration characters. The default target is 55,000 and the hard maximum is 60,000 per episode."} Podcasti reserves space for the conclusion and enforces the account maximum. Each workspace keeps its own target. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
         </>}
         {section === "audio-settings" && <>
           <label>Text-to-speech provider<input value="Podcasti (provided by platform)" readOnly /></label>

@@ -190,7 +190,7 @@ def main():
     print(f"Minimum required: {minimum_required}", flush=True)
     print(f"Maximum allowed: {maximum_allowed}", flush=True)
 
-    if actual_length < minimum_required and not was_trimmed_to_plan_limit:
+    if actual_length < minimum_required:
         raise RuntimeError(
             f"Narration contains {actual_length} characters. "
             f"At least {minimum_required} are required."

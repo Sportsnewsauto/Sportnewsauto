@@ -113,36 +113,50 @@ class SubscriptionEntitlementTests(unittest.TestCase):
         self.assertEqual(len(tenant_worker.workspace_feeds_for_plan(feeds, "pro")), 4)
         self.assertEqual(len(tenant_worker.workspace_feeds_for_plan(feeds, "admin")), 4)
 
-    def test_paid_workspaces_get_independent_targets_between_fifty_and_sixty_thousand(self):
-        first = tenant_worker.workspace_narration_limits(
-            {"minimum_narration_characters": 51000}, "pro"
-        )
-        second = tenant_worker.workspace_narration_limits(
-            {"minimum_narration_characters": 58500}, "admin"
-        )
-        self.assertEqual(first, (51000, 50000, 60000))
-        self.assertEqual(second, (58500, 50000, 60000))
+    def test_pro_and_business_workspaces_get_fifteen_to_twenty_five_thousand_limits(self):
+        for plan in ("pro", "business"):
+            with self.subTest(plan=plan):
+                self.assertEqual(
+                    tenant_worker.workspace_narration_limits(
+                        {"minimum_narration_characters": 22500}, plan
+                    ),
+                    (22500, 15000, 25000),
+                )
 
-    def test_paid_workspace_targets_are_clamped_to_the_supported_range(self):
+    def test_pro_and_business_targets_are_clamped_to_their_supported_range(self):
         self.assertEqual(
             tenant_worker.workspace_narration_limits(
                 {"minimum_narration_characters": 13500}, "pro"
             ),
-            (50000, 50000, 60000),
+            (15000, 15000, 25000),
         )
         self.assertEqual(
             tenant_worker.workspace_narration_limits(
                 {"minimum_narration_characters": 70000}, "pro"
             ),
-            (60000, 50000, 60000),
+            (25000, 15000, 25000),
         )
 
-    def test_free_workspace_keeps_its_separate_five_thousand_character_limit(self):
+    def test_admin_and_lifetime_workspaces_keep_fifty_to_sixty_thousand_limits(self):
+        for plan in ("admin", "lifetime"):
+            with self.subTest(plan=plan):
+                self.assertEqual(
+                    tenant_worker.workspace_narration_limits(
+                        {"minimum_narration_characters": 58500}, plan
+                    ),
+                    (58500, 50000, 60000),
+                )
+
+    def test_free_workspace_uses_five_to_seven_point_five_thousand_limits(self):
         self.assertEqual(
             tenant_worker.workspace_narration_limits(
-                {"minimum_narration_characters": 50000}, "free"
+                {"minimum_narration_characters": 7000}, "free"
             ),
-            (5000, 5000, 5000),
+            (7000, 5000, 7500),
+        )
+        self.assertEqual(
+            tenant_worker.workspace_narration_limits({}, "free"),
+            (6000, 5000, 7500),
         )
 
     def test_free_workspace_always_uses_the_single_bella_voice(self):

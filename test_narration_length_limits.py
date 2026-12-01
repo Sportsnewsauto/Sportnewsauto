@@ -23,6 +23,43 @@ with patch.dict(sys.modules, {
 
 
 class NarrationLengthLimitTests(unittest.TestCase):
+    def test_each_plan_budget_reserves_conclusion_room_without_exceeding_its_cap(self):
+        self.assertEqual(
+            generate_script.narration_generation_budget(5000, 6000, 7500),
+            (5750, 6500, 1000),
+        )
+        self.assertEqual(
+            generate_script.narration_generation_budget(15000, 20000, 25000),
+            (19500, 23000, 2000),
+        )
+        self.assertEqual(
+            generate_script.narration_generation_budget(50000, 55000, 60000),
+            (54500, 57500, 2500),
+        )
+
+    def test_saved_conclusion_is_moved_to_the_end_when_target_increases(self):
+        sections, conclusion_done = generate_script.reopen_completed_conclusion_for_extension(
+            ["Body section.", "Old conclusion."], True, 20000
+        )
+        self.assertEqual(sections, ["Body section."])
+        self.assertFalse(conclusion_done)
+
+    def test_saved_conclusion_is_kept_when_existing_script_already_reaches_body_target(self):
+        original = ["Existing body and conclusion " * 100]
+        sections, conclusion_done = generate_script.reopen_completed_conclusion_for_extension(
+            original, True, len("\n\n".join(original)) - 1
+        )
+        self.assertEqual(sections, original)
+        self.assertTrue(conclusion_done)
+
+    def test_trimming_a_downgraded_checkpoint_preserves_the_hard_cap(self):
+        sections = generate_script.truncate_sections_to_character_limit(
+            ["First sentence. " * 1000], 7500
+        )
+        self.assertLessEqual(len("\n\n".join(sections)), 7500)
+        self.assertTrue(sections)
+        self.assertTrue(sections[-1].rstrip().endswith("."))
+
     def test_truncation_keeps_complete_sentences_within_section_budget(self):
         narration = "First sentence ends here. Second sentence must be removed."
         result = generate_script.truncate_narration_to_sentence_boundary(
@@ -35,7 +72,7 @@ class NarrationLengthLimitTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no complete sentence"):
             generate_script.truncate_narration_to_sentence_boundary(
                 "A very long sentence without an early stop.",
-                8,
+                6,
             )
 
     def test_generate_section_respects_its_per_section_character_budget(self):
