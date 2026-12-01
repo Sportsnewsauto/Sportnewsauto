@@ -146,6 +146,8 @@ class AdditionalProviderFallbackTests(unittest.TestCase):
         self.assertEqual(result.text, "NVIDIA test draft.")
         self.assertEqual(post.call_args.args[0], "https://integrate.api.nvidia.com/v1/chat/completions")
         self.assertEqual(post.call_args.kwargs["json"]["model"], NVIDIA_NIM_MODEL)
+        self.assertFalse(post.call_args.kwargs["json"]["stream"])
+        self.assertEqual(post.call_args.kwargs["json"]["reasoning_effort"], "low")
         self.assertEqual(NVIDIA_NIM_MODEL, "nvidia/nemotron-3.5-super-vl-120b-a12b")
 
     @patch("ai_provider_fallback.requests.post")
