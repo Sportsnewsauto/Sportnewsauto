@@ -1,14 +1,30 @@
 # Podcasti AI provider fallback
 
-Podcasti uses the following provider order for both podcast scripts and episode metadata:
+Podcasti uses separate provider roles for script writing and sentence-level repairs.
 
-1. **Groq** — primary provider.
-2. **Google Gemini** — second provider.
-3. **OpenRouter** — third fallback, restricted to free NVIDIA Nemotron models only:
-   - `nvidia/nemotron-3.5-lightning:free`
-   - `nvidia/nemotron-3-ultra-550b-a55b:free`
-4. **Cloudflare Workers AI** — fourth fallback, fixed to Gemma 4 26B A4B: `@cf/google/gemma-4-26b-a4b-it`.
-5. **Z.AI** — fifth and final fallback, fixed to `glm-4.7-flash`.
+## Script generation
+
+For each new script section, Podcasti tries these primary providers in order:
+
+1. **Groq** — first-choice generator.
+2. **OpenRouter** — second-choice generator, restricted to the configured free NVIDIA Nemotron models.
+3. **Z.AI** — third-choice generator, fixed to `glm-4.7-flash`.
+
+Only when all three primary generators fail for that section does Podcasti use the emergency full-draft fallback:
+
+4. **Google Gemini**.
+5. **Cloudflare Workers AI** — fixed to Gemma 4 26B A4B: `@cf/google/gemma-4-26b-a4b-it`.
+
+## Sentence repairs
+
+When a generated section fails validation, Podcasti sends only the rejected sentence(s) to:
+
+1. **Google Gemini**.
+2. **Cloudflare Workers AI**.
+
+The accepted sentences in that section remain unchanged. Groq, OpenRouter and Z.AI are not used for sentence-only repairs. Gemini and Cloudflare therefore have two roles: they are the repair providers, and they are the last-resort full-section generators only after Groq, OpenRouter and Z.AI have all failed.
+
+Metadata generation keeps its own independent fallback chain; it does not use the script-section routing above.
 
 Cloudflare's previous `@cf/zai-org/glm-4.7-flash` Workers AI model was retired on November 20, 2026. Podcasti now calls the supported Gemma 4 model through Cloudflare's OpenAI-compatible chat-completions endpoint. The Z.AI integration remains on its separate Z.AI-hosted GLM model. Podcasti does not dynamically select other Cloudflare models or silently switch to paid models.
 
@@ -50,7 +66,9 @@ Do not send confidential, personal, customer, or otherwise sensitive information
 
 ## Failure handling and operating limits
 
-- Script writing and metadata generation use the same provider order.
+- Groq, OpenRouter and Z.AI are tried first for each new script section. Gemini and Cloudflare are attempted for full-section generation only after all three primary generators fail.
+- For validation repairs, Gemini is tried before Cloudflare, and only the failed sentence(s) are sent for correction. Unaffected accepted narration is preserved.
+- Metadata generation uses a separate, independent fallback chain.
 - Provider retries are bounded.
 - Authentication, permission, and configuration errors move to the next configured provider rather than entering endless retry loops.
 - HTTP 429 responses stop retries for that provider so the worker does not waste requests against an exhausted free quota.
