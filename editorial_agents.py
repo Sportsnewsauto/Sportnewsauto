@@ -16,6 +16,7 @@ from podcast_policy import find_publication_mentions, load_publication_terms
 from generate_metadata import validate_metadata_candidate
 from generate_script import generate_content_with_retry, save_final_files, validate_narration
 from ai_provider_fallback import parse_gemini_api_keys, provider_enabled_for_run
+from local_model_fallback import local_model_providers, local_model_runtime_enabled
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "output" / "episode"
@@ -97,7 +98,15 @@ def _review_provider_is_available() -> bool:
         and os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
         and provider_enabled_for_run("cloudflare_ai")
     )
-    return gemini_ready or cloudflare_ready
+    nvidia_ready = bool(
+        os.getenv("NVIDIA_NIM_API_KEY") and provider_enabled_for_run("nvidia_nim")
+    )
+    openrouter_ready = bool(
+        os.getenv("OPENROUTER_API_KEY") and provider_enabled_for_run("openrouter")
+    )
+    zai_ready = bool(os.getenv("ZAI_API_KEY") and provider_enabled_for_run("zai"))
+    local_ready = bool(local_model_runtime_enabled() and local_model_providers("repair"))
+    return any((gemini_ready, cloudflare_ready, nvidia_ready, openrouter_ready, zai_ready, local_ready))
 
 
 def _call_reviewer(prompt: str, attempt: int) -> str:
