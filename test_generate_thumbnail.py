@@ -53,6 +53,9 @@ class GenerateThumbnailTests(unittest.TestCase):
             self.assertEqual(kwargs["json"]["steps"], 4)
             self.assertIn("A story about ocean science", kwargs["json"]["prompt"])
             self.assertIn("No words", kwargs["json"]["prompt"])
+            self.assertIn("lower 40 percent", kwargs["json"]["prompt"])
+            self.assertIn("do not imitate", kwargs["json"]["prompt"].lower())
+            self.assertIn("no source image is supplied", kwargs["json"]["prompt"].lower())
             self.assertEqual(kwargs["timeout"], (20, 180))
             with Image.open(output) as image:
                 self.assertEqual(image.size, (1400, 1400))
@@ -69,11 +72,22 @@ class GenerateThumbnailTests(unittest.TestCase):
             self.assertTrue(output.exists())
             post.assert_called_once()
 
-    def test_prompt_uses_title_and_category_without_source_urls_or_feed_names(self):
+    def test_prompt_uses_title_and_category_with_original_artwork_and_text_safe_area(self):
         prompt = thumbnails.build_image_prompt("An episode title", "General")
         self.assertIn("An episode title", prompt)
         self.assertIn("General", prompt)
+        self.assertIn("no text of any kind", prompt.lower())
+        self.assertIn("lower 40 percent", prompt.lower())
+        self.assertIn("do not imitate", prompt.lower())
+        self.assertIn("no source image is supplied", prompt.lower())
         self.assertNotIn("publisher.example", prompt.lower())
+
+    def test_composed_cover_masks_generated_background_under_single_title_overlay(self):
+        background = Image.new("RGB", (600, 600), (210, 30, 30))
+        cover = thumbnails.compose_cover(background, "Single clean title", "General")
+        self.assertEqual(cover.size, (1400, 1400))
+        self.assertEqual(cover.getpixel((1390, 1390)), (4, 9, 19))
+        self.assertNotEqual(cover.getpixel((1390, 700)), (4, 9, 19))
 
 
 if __name__ == "__main__":
