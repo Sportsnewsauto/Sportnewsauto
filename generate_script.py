@@ -1229,6 +1229,28 @@ def save_progress(
         )
 
 
+def save_generation_section_progress(
+    path,
+    story,
+    sections,
+    *,
+    conclusion_completed,
+    target_total,
+    minimum_total,
+    maximum_total,
+):
+    """Persist appended sections without losing the existing conclusion state."""
+    save_progress(
+        path,
+        story,
+        sections,
+        conclusion_completed=conclusion_completed,
+        target_total=target_total,
+        minimum_total=minimum_total,
+        maximum_total=maximum_total,
+    )
+
+
 def save_final_files(story, sections, minimum_total, maximum_total=None):
     narration_text = "\n\n".join(sections).strip()
     actual_length = len(narration_text)
@@ -1444,7 +1466,7 @@ def main():
             section[:1500] for section in completed[-3:]
         )[-3000:]
 
-        save_progress(
+        save_generation_section_progress(
             progress_file,
             story,
             completed,
