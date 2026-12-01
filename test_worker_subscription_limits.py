@@ -113,6 +113,38 @@ class SubscriptionEntitlementTests(unittest.TestCase):
         self.assertEqual(len(tenant_worker.workspace_feeds_for_plan(feeds, "pro")), 4)
         self.assertEqual(len(tenant_worker.workspace_feeds_for_plan(feeds, "admin")), 4)
 
+    def test_paid_workspaces_get_independent_targets_between_fifty_and_sixty_thousand(self):
+        first = tenant_worker.workspace_narration_limits(
+            {"minimum_narration_characters": 51000}, "pro"
+        )
+        second = tenant_worker.workspace_narration_limits(
+            {"minimum_narration_characters": 58500}, "admin"
+        )
+        self.assertEqual(first, (51000, 50000, 60000))
+        self.assertEqual(second, (58500, 50000, 60000))
+
+    def test_paid_workspace_targets_are_clamped_to_the_supported_range(self):
+        self.assertEqual(
+            tenant_worker.workspace_narration_limits(
+                {"minimum_narration_characters": 13500}, "pro"
+            ),
+            (50000, 50000, 60000),
+        )
+        self.assertEqual(
+            tenant_worker.workspace_narration_limits(
+                {"minimum_narration_characters": 70000}, "pro"
+            ),
+            (60000, 50000, 60000),
+        )
+
+    def test_free_workspace_keeps_its_separate_five_thousand_character_limit(self):
+        self.assertEqual(
+            tenant_worker.workspace_narration_limits(
+                {"minimum_narration_characters": 50000}, "free"
+            ),
+            (5000, 5000, 5000),
+        )
+
     def test_free_workspace_always_uses_the_single_bella_voice(self):
         self.assertEqual(
             tenant_worker.workspace_kokoro_voice({"tts_voice": "bm_george"}, "free"),
