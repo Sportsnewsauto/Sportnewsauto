@@ -52,7 +52,7 @@ class GenerateThumbnailTests(unittest.TestCase):
             self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-token")
             self.assertEqual(kwargs["json"]["steps"], 4)
             self.assertIn("A story about ocean science", kwargs["json"]["prompt"])
-            self.assertIn("No words", kwargs["json"]["prompt"])
+            self.assertIn("no text of any kind", kwargs["json"]["prompt"].lower())
             self.assertIn("lower 40 percent", kwargs["json"]["prompt"])
             self.assertIn("do not imitate", kwargs["json"]["prompt"].lower())
             self.assertIn("no source image is supplied", kwargs["json"]["prompt"].lower())
