@@ -280,6 +280,8 @@ def _generate_openai_compatible_content(
                     "messages": [{"role": "user", "content": current_prompt}],
                     "temperature": temperature,
                     "max_tokens": max_tokens,
+                    "stream": False,
+                    **({"reasoning_effort": "low"} if provider_name == "NVIDIA NIM" else {}),
                 },
                 timeout=AI_PROVIDER_REQUEST_TIMEOUT,
             )
