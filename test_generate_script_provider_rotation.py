@@ -323,5 +323,62 @@ class SectionProviderRotationTests(unittest.TestCase):
 
 
 
+    def test_local_qwen_can_generate_script_without_hosted_provider_keys(self):
+        with patch.dict(os.environ, {
+            "PODCASTI_LOCAL_AI_ENABLED": "true",
+        }, clear=True), patch.object(
+            generate_script,
+            "local_model_providers",
+            return_value=["local_qwen3_8b", "local_gemma4_e4b"],
+        ), patch.object(
+            generate_script,
+            "generate_local_model_content",
+            return_value=SimpleNamespace(
+                text="A local Qwen script draft.",
+                provider="local_qwen3_8b",
+            ),
+        ) as local_generator, patch.object(
+            generate_script,
+            "write_generation_activity",
+        ):
+            result = generate_script.generate_content_with_retry(
+                None,
+                "Write a grounded test script.",
+                provider_role="generation",
+            )
+
+        self.assertEqual(result.provider, "local_qwen3_8b")
+        self.assertEqual(result.text, "A local Qwen script draft.")
+        local_generator.assert_called_once()
+
+    def test_local_qwen_can_repair_sentence_without_hosted_provider_keys(self):
+        with patch.dict(os.environ, {
+            "PODCASTI_LOCAL_AI_ENABLED": "true",
+        }, clear=True), patch.object(
+            generate_script,
+            "local_model_providers",
+            return_value=["local_qwen3_4b", "local_gemma4_e4b"],
+        ), patch.object(
+            generate_script,
+            "generate_local_model_content",
+            return_value=SimpleNamespace(
+                text='["The corrected sentence."]',
+                provider="local_qwen3_4b",
+            ),
+        ) as local_generator, patch.object(
+            generate_script,
+            "write_generation_activity",
+        ):
+            result = generate_script.generate_content_with_retry(
+                None,
+                "Repair only the flagged sentence.",
+                provider_role="repair",
+            )
+
+        self.assertEqual(result.provider, "local_qwen3_4b")
+        self.assertEqual(result.text, '["The corrected sentence."]')
+        local_generator.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
