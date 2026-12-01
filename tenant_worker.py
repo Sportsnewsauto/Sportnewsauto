@@ -730,13 +730,61 @@ def workspace_kokoro_voice(settings: dict[str, Any], workspace_plan: str) -> str
     return voice
 
 
-def workspace_podcast_identity(settings: dict[str, Any]) -> tuple[str, str]:
-    """Return this workspace's podcast identity, using neutral values only when unset."""
+GENERIC_PODCAST_NAME_VALUES = {"", "my podcast", "podcast", "podcasti"}
+
+
+def is_generic_podcast_name(value: Any) -> bool:
+    """Identify placeholder names that must be replaced by the selected show title."""
+    return not isinstance(value, str) or value.strip().casefold() in GENERIC_PODCAST_NAME_VALUES
+
+
+def resolve_spreaker_show_title(access_token: str, show_id: str) -> str:
+    """Read the exact title of the selected Spreaker show for workspace branding."""
+    normalized_show_id = str(show_id or "").strip()
+    if not normalized_show_id.isdigit():
+        raise ValueError("A valid selected Spreaker Show ID is required to resolve the podcast name.")
+
+    try:
+        response = requests.get(
+            f"https://api.spreaker.com/v2/shows/{normalized_show_id}",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=(10, 30),
+        )
+    except requests.exceptions.RequestException as exc:
+        raise RuntimeError("Could not reach Spreaker to verify the selected show's name.") from exc
+
+    if not response.ok:
+        raise RuntimeError(
+            f"Spreaker could not resolve selected show {normalized_show_id} "
+            f"(HTTP {response.status_code})."
+        )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Spreaker returned invalid show details while resolving the podcast name.") from exc
+
+    show = payload.get("response", {}).get("show", {}) if isinstance(payload, dict) else {}
+    title = show.get("title") if isinstance(show, dict) else None
+    normalized_title = " ".join(str(title or "").split())
+    if not normalized_title:
+        raise RuntimeError(
+            f"Spreaker did not return a title for selected show {normalized_show_id}."
+        )
+    return normalized_title
+
+
+def workspace_podcast_identity(
+    settings: dict[str, Any],
+    spreaker_show_title: str = "",
+) -> tuple[str, str]:
+    """Return the workspace podcast identity, preferring a resolved title over placeholders."""
     raw_name = settings.get("podcast_name")
-    raw_category = settings.get("category")
     podcast_name = raw_name.strip() if isinstance(raw_name, str) else ""
+    if is_generic_podcast_name(podcast_name) and str(spreaker_show_title or "").strip():
+        podcast_name = " ".join(str(spreaker_show_title).split())
+    raw_category = settings.get("category")
     podcast_category = raw_category.strip() if isinstance(raw_category, str) else ""
-    return podcast_name or "My Podcast", podcast_category or "General"
+    return podcast_name or "Podcasti", podcast_category or "General"
 
 
 def build_workspace_process_env(
@@ -1416,6 +1464,31 @@ def run_pipeline(
     workspace_plan = effective_workspace_plan(workspace, now_utc())
     editorial_agent_settings = load_workspace_editorial_agents(db, owner_id, workspace_plan)
     spreaker_token, _ = usable_spreaker_token(db, owner_id, credentials["spreaker"])
+    if is_generic_podcast_name(settings.get("podcast_name")):
+        selected_show_title = resolve_spreaker_show_title(spreaker_token, show_id)
+        settings = dict(settings)
+        settings["podcast_name"] = selected_show_title
+        try:
+            db.patch(
+                "workspace_settings",
+                {"owner_id": f"eq.{owner_id}"},
+                {
+                    "podcast_name": selected_show_title,
+                    "updated_at": iso_utc(now_utc()),
+                },
+            )
+            print(
+                f"[{owner_id}] Replaced the generic podcast-name placeholder with the verified Spreaker show title: {selected_show_title}.",
+                flush=True,
+            )
+        except Exception as exc:
+            # Keep this run correctly branded even if the settings write fails.
+            print(
+                f"[{owner_id}] Could not persist the Spreaker show title ({type(exc).__name__}); "
+                "using the verified title for this episode.",
+                file=sys.stderr,
+                flush=True,
+            )
     feeds = workspace_feeds_for_plan(workspace_feeds(db, owner_id), workspace_plan)
     if not feeds:
         raise RuntimeError("Add and enable at least one source feed for this podcast.")
