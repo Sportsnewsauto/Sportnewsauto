@@ -78,6 +78,10 @@ class SupabaseTransientError(RuntimeError):
     """A retryable Supabase HTTP response, such as 429 or 5xx."""
 
 
+class ThumbnailReviewRetryError(RuntimeError):
+    """The thumbnail review exceeded one worker lease and must resume next cycle."""
+
+
 class SupabaseRest:
     RETRYABLE_METHODS = {"GET", "PATCH", "DELETE"}
     RETRYABLE_STATUSES = {408, 425, 429, 500, 502, 503, 504}
@@ -1039,6 +1043,51 @@ def run_script_with_progress_checkpoint(
         raise subprocess.CalledProcessError(process.returncode, command)
 
 
+def queue_thumbnail_review_retry(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    error: BaseException,
+) -> None:
+    """Requeue a long-running thumbnail review without failing the episode."""
+    retry_count = int(job_payload.get("thumbnail_review_retry_count") or 0) + 1
+    job_payload["thumbnail_review_retry_count"] = retry_count
+    job_payload["thumbnail_review_pending"] = True
+    checkpoint = job_payload.get("generation_checkpoint")
+    section_count = len(checkpoint.get("sections") or []) if isinstance(checkpoint, dict) else 0
+    message = (
+        "Thumbnail spelling/artwork review needs more time. The accepted script is saved; "
+        "the same episode will resume its review on the next worker cycle."
+    )
+    job_payload["thumbnail_review_activity"] = {
+        "phase": "retry_queued",
+        "attempt": retry_count,
+        "message": message,
+        "updated_at": iso_utc(now_utc()),
+    }
+    db.patch(
+        "publishing_jobs",
+        {"id": f"eq.{job_id}", "status": "eq.processing"},
+        {
+            "status": "queued",
+            "updated_at": iso_utc(now_utc()),
+            "last_error": (
+                f"Thumbnail review has not been approved yet; saved script with "
+                f"{section_count} section(s) will be kept. Retry {retry_count}: "
+                f"{type(error).__name__}: {error}"
+            )[:2000],
+            "payload": job_payload,
+            "worker_id": None,
+            "worker_claimed_at": None,
+        },
+    )
+    print(
+        f"Thumbnail review remains unresolved. Job {job_id} was returned to the queue "
+        f"with its {section_count} accepted section(s) preserved; retry {retry_count}.",
+        flush=True,
+    )
+
+
 def queue_generation_retry(
     db: SupabaseRest,
     job_id: str,
@@ -1362,13 +1411,20 @@ def run_pipeline(
                 if filename == "generate_thumbnail.py"
                 else env
             )
-            subprocess.run(
-                [sys.executable, filename],
-                cwd=workdir,
-                env=script_env,
-                check=True,
-                timeout=165 * 60,
-            )
+            try:
+                subprocess.run(
+                    [sys.executable, filename],
+                    cwd=workdir,
+                    env=script_env,
+                    check=True,
+                    timeout=165 * 60,
+                )
+            except subprocess.TimeoutExpired as exc:
+                if filename == "generate_thumbnail.py":
+                    raise ThumbnailReviewRetryError(
+                        "Thumbnail reviewer did not reach approval within the worker execution window."
+                    ) from exc
+                raise
 
             if filename == "generate_metadata.py":
                 metadata_checkpoint_path = workdir / "output" / "episode" / "youtube_metadata.json"
@@ -1641,6 +1697,11 @@ def process_queued_jobs(db: SupabaseRest, worker_id: str):
 
             mark_job(db, job_id, "completed")
         except Exception as exc:
+            if isinstance(exc, ThumbnailReviewRetryError):
+                queue_thumbnail_review_retry(db, job_id, payload, exc)
+                # Preserve the same episode and allow a later worker lease to
+                # resume the reviewer. Do not create a failed episode record.
+                return
             print(f"Job {job_id} failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             # If Spreaker has confirmed an episode, never mark the job failed
             # or re-run generation. Re-queue the checkpoint for DB-only recovery.
