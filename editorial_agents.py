@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from podcast_description import ensure_podcast_name_reference
 from podcast_policy import find_publication_mentions, load_publication_terms
 from generate_metadata import validate_metadata_candidate
 from generate_script import generate_content_with_retry, save_final_files, validate_narration
+from ai_provider_fallback import parse_gemini_api_keys, provider_enabled_for_run
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "output" / "episode"
@@ -84,13 +86,35 @@ def _agent_enabled(agent_key: str) -> bool:
     return frequency == "per_episode" or (frequency == "manual" and job_source == "manual")
 
 
+def _review_provider_is_available() -> bool:
+    gemini_keys = parse_gemini_api_keys(
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEYS"),
+    )
+    gemini_ready = bool(gemini_keys) and provider_enabled_for_run("gemini")
+    cloudflare_ready = bool(
+        os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
+        and os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
+        and provider_enabled_for_run("cloudflare_ai")
+    )
+    return gemini_ready or cloudflare_ready
+
+
 def _call_reviewer(prompt: str, attempt: int) -> str:
-    # Review and repair use Gemini -> Cloudflare. Primary script generation
-    # remains Groq -> OpenRouter -> Z.AI, with Gemini/Cloudflare as emergency fallback.
-    # Alternate the first-choice reviewer on each review round. A
-    # syntactically valid but rejected Gemini answer should give Cloudflare a
-    # chance on the next repair rather than repeatedly asking the same model.
-    excluded = {"gemini"} if attempt % 2 == 0 else set()
+    # Prefer alternating Gemini and Cloudflare when both are genuinely available.
+    # If Cloudflare has already hit a quota/credential/model error, keep Gemini
+    # available instead of excluding the only working reviewer on every even round.
+    gemini_keys = parse_gemini_api_keys(
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEYS"),
+    )
+    gemini_ready = bool(gemini_keys) and provider_enabled_for_run("gemini")
+    cloudflare_ready = bool(
+        os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
+        and os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
+        and provider_enabled_for_run("cloudflare_ai")
+    )
+    excluded = {"gemini"} if attempt % 2 == 0 and gemini_ready and cloudflare_ready else set()
     response = generate_content_with_retry(
         None,
         prompt,
@@ -193,43 +217,79 @@ RETURN JSON ONLY
   "research_questions": ["question the script must not answer as fact without evidence"]
 }}
 """
-    last_error = None
+    current_prompt = prompt
+    last_error: Exception | None = None
+    research_values: dict[str, list[str]] | None = None
+    brief = ""
+
     for attempt in range(1, MAX_REVIEW_ROUNDS + 1):
         try:
-            result = _parse_json_object(_call_reviewer(prompt, attempt))
+            result = _parse_json_object(_call_reviewer(current_prompt, attempt))
             brief = str(result.get("brief") or "").strip()
             if not brief:
                 raise ValueError("Topic Researcher returned an empty evidence brief.")
             brief = _mask_publication_names(brief, terms)
             if find_publication_mentions(brief, terms):
                 raise ValueError("Topic Researcher brief contains a configured publication name.")
-            story["editorial_research_brief"] = brief[:12000]
+            research_values = {}
             for field in ("supported_points", "unknowns", "research_questions"):
                 items = result.get(field, [])
-                story[f"editorial_research_{field}"] = [
-                    _mask_publication_names(str(item), terms)[:500]
+                research_values[field] = [
+                    _mask_publication_names(item, terms)[:500]
                     for item in items[:20] if isinstance(item, str) and item.strip()
                 ] if isinstance(items, list) else []
-            _write_json(STORY_FILE, story)
-            _write_json(OUTPUT_DIR / "editorial_research.json", {
-                "agent": "topic_researcher",
-                "status": "completed",
-                "brief": story["editorial_research_brief"],
-                "supported_points": story["editorial_research_supported_points"],
-                "unknowns": story["editorial_research_unknowns"],
-                "research_questions": story["editorial_research_questions"],
-            })
-            print("Topic Researcher approved and saved the source-grounded evidence brief.", flush=True)
-            return
+            break
         except Exception as exc:
             last_error = exc
-            if attempt < MAX_REVIEW_ROUNDS:
-                print(
-                    f"Topic Researcher response needs repair ({type(exc).__name__}); "
-                    f"requesting a corrected brief ({attempt + 1}/{MAX_REVIEW_ROUNDS}).",
-                    flush=True,
-                )
-    raise RuntimeError(f"Topic Researcher could not produce a valid brief: {last_error}")
+            frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
+            location = (
+                f" at {Path(frames[-1].filename).name}:{frames[-1].lineno}"
+                if frames else ""
+            )
+            detail = " ".join(str(exc).split())[:240]
+            print(
+                f"Topic Researcher response rejected ({type(exc).__name__}: {detail})"
+                f"{location} ({attempt}/{MAX_REVIEW_ROUNDS}).",
+                flush=True,
+            )
+            if attempt >= MAX_REVIEW_ROUNDS or not _review_provider_is_available():
+                break
+            current_prompt = prompt + f"""
+
+CORRECTION REQUIRED
+The previous response was rejected by Podcasti's response validator:
+{type(exc).__name__}: {detail}
+
+Return a new response as exactly one valid JSON object, with no Markdown
+fence, commentary, or text outside the object. Include a non-empty string
+for "brief" and arrays of strings for "supported_points", "unknowns", and
+"research_questions". Use only the supplied selected-feed item. Do not invent
+facts, and do not include an external publication name.
+"""
+            continue
+
+    if research_values is None:
+        detail = f"{type(last_error).__name__}: {last_error}" if last_error else "no valid response"
+        raise RuntimeError(
+            f"Topic Researcher could not produce a valid brief after {attempt} attempt(s): {detail}"
+        ) from last_error
+
+    story["editorial_research_brief"] = brief[:12000]
+    story["editorial_research_supported_points"] = research_values["supported_points"]
+    story["editorial_research_unknowns"] = research_values["unknowns"]
+    # This is intentionally "editorial_research_questions", not the
+    # accidentally duplicated "editorial_research_research_questions".
+    story["editorial_research_questions"] = research_values["research_questions"]
+    _write_json(STORY_FILE, story)
+    _write_json(OUTPUT_DIR / "editorial_research.json", {
+        "agent": "topic_researcher",
+        "status": "completed",
+        "brief": story["editorial_research_brief"],
+        "supported_points": story["editorial_research_supported_points"],
+        "unknowns": story["editorial_research_unknowns"],
+        "research_questions": story["editorial_research_questions"],
+    })
+    print("Topic Researcher approved and saved the source-grounded evidence brief.", flush=True)
 
 
 def _apply_sentence_replacements(sections: list[str], replacements: Any) -> tuple[list[str], int]:

@@ -53,7 +53,15 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             self.assertTrue(editorial_agents._agent_enabled("script_editor"))
 
     def test_rejected_review_round_rotates_from_gemini_to_cloudflare(self):
-        with patch.object(
+        with patch.dict(os.environ, {
+            "GEMINI_API_KEY": "test-gemini-key",
+            "CLOUDFLARE_WORKERS_AI_API_TOKEN": "test-cloudflare-token",
+            "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "a" * 32,
+        }, clear=False), patch.object(
+            editorial_agents,
+            "provider_enabled_for_run",
+            return_value=True,
+        ), patch.object(
             editorial_agents,
             "generate_content_with_retry",
             return_value=SimpleNamespace(text='{"decision":"approved"}'),
@@ -64,6 +72,65 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
         self.assertEqual(reviewer.call_args_list[0].kwargs["excluded_providers"], set())
         self.assertEqual(reviewer.call_args_list[1].kwargs["excluded_providers"], {"gemini"})
         self.assertEqual(reviewer.call_args_list[0].kwargs["provider_role"], "repair")
+
+    def test_reviewer_keeps_gemini_when_cloudflare_is_not_configured(self):
+        with patch.dict(os.environ, {
+            "GEMINI_API_KEY": "test-gemini-key",
+            "CLOUDFLARE_WORKERS_AI_API_TOKEN": "",
+            "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "",
+        }, clear=False), patch.object(
+            editorial_agents,
+            "provider_enabled_for_run",
+            return_value=True,
+        ), patch.object(
+            editorial_agents,
+            "generate_content_with_retry",
+            return_value=SimpleNamespace(text='{"brief":"A valid brief."}'),
+        ) as reviewer:
+            editorial_agents._call_reviewer("repair prompt", 2)
+
+        self.assertEqual(reviewer.call_args.kwargs["excluded_providers"], set())
+
+    def test_topic_researcher_reprompts_after_invalid_json_and_accepts_optional_arrays(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            story_path = root / "selected_story.json"
+            output_dir = root / "output"
+            story_path.write_text(json.dumps({
+                "title": "A test topic",
+                "summary": "A short supplied summary.",
+                "published_at": "2026-12-01",
+            }), encoding="utf-8")
+
+            with (
+                patch.object(editorial_agents, "STORY_FILE", story_path),
+                patch.object(editorial_agents, "OUTPUT_DIR", output_dir),
+                patch.object(editorial_agents, "_agent_enabled", return_value=True),
+                patch.object(editorial_agents, "load_publication_terms", return_value=[]),
+                patch.object(editorial_agents, "_review_provider_is_available", return_value=True),
+                patch.object(
+                    editorial_agents,
+                    "_call_reviewer",
+                    side_effect=[
+                        "not valid JSON",
+                        json.dumps({"brief": "A concise source-grounded planning brief."}),
+                    ],
+                ) as reviewer,
+            ):
+                editorial_agents.run_topic_researcher()
+
+            saved = json.loads(story_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["editorial_research_brief"], "A concise source-grounded planning brief.")
+            self.assertEqual(saved["editorial_research_supported_points"], [])
+            self.assertEqual(saved["editorial_research_unknowns"], [])
+            self.assertEqual(saved["editorial_research_questions"], [])
+            self.assertNotIn("editorial_research_research_questions", saved)
+            second_prompt = reviewer.call_args_list[1].args[0]
+            self.assertIn("CORRECTION REQUIRED", second_prompt)
+            self.assertIn("ValueError", second_prompt)
 
     def test_disabled_agent_is_skipped(self):
         settings = {
