@@ -19,7 +19,7 @@ def encoded_png() -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def clean_scan():
+def clean_scan(_image=None):
     return {"available": True, "has_text": False, "words": []}
 
 
