@@ -34,6 +34,10 @@ class GenerationCheckpointTests(unittest.TestCase):
         self.assertIn("podcast_description.py", tenant_worker.SCRIPT_FILES)
         self.assertIn("news_story_policy.py", tenant_worker.SCRIPT_FILES)
 
+    def test_worker_bundles_news_coverage_as_support_without_executing_it(self):
+        self.assertIn("news_coverage.py", tenant_worker.SUPPORT_FILES)
+        self.assertNotIn("news_coverage.py", tenant_worker.SCRIPT_FILES)
+
     def test_restore_and_read_checkpoint_keeps_same_story_and_sections(self):
         story = {"title": "A test podcast story", "story_id": "story-123"}
         checkpoint = {
