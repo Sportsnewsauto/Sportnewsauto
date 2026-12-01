@@ -1593,6 +1593,26 @@ def run_pipeline(
                 )
 
             if filename == "generate_thumbnail.py":
+                # Thumbnail title proofreading may correct the final metadata
+                # title. Persist that exact value so retries cannot restore
+                # the pre-proofread title from the metadata-editor checkpoint.
+                thumbnail_metadata_path = workdir / "output" / "episode" / "youtube_metadata.json"
+                if thumbnail_metadata_path.exists():
+                    job_payload["editorial_metadata"] = json.loads(
+                        thumbnail_metadata_path.read_text(encoding="utf-8")
+                    )
+                completed_agent_stages = job_payload.get("editorial_agent_stages_completed")
+                if isinstance(completed_agent_stages, list) and "final" in completed_agent_stages:
+                    # Thumbnail generation can alter the title on a later
+                    # recovery attempt, so the final gate must re-check it.
+                    job_payload["editorial_agent_stages_completed"] = [
+                        item for item in completed_agent_stages if item != "final"
+                    ]
+                db.patch(
+                    "publishing_jobs",
+                    {"id": f"eq.{job_id}", "status": "eq.processing"},
+                    {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+                )
                 run_editorial_agent_stage(
                     "final", db, job_id, job_payload, workdir, env,
                     minimum_narration_characters,
