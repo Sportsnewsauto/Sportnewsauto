@@ -5,16 +5,17 @@
 create table if not exists public.workspace_agents (
   owner_id uuid not null references auth.users(id) on delete cascade,
   agent_key text not null check (agent_key in (
-    'growth_analyst',
-    'trend_scout',
-    'fact_checker',
-    'social_promoter',
-    'directory_manager',
-    'operations_monitor'
+    'topic_researcher',
+    'evidence_checker',
+    'originality_reviewer',
+    'script_editor',
+    'metadata_editor',
+    'thumbnail_reviewer',
+    'final_quality_gate'
   )),
   enabled boolean not null default false,
-  run_frequency text not null default 'weekly'
-    check (run_frequency in ('manual', 'daily', 'weekly')),
+  run_frequency text not null default 'per_episode'
+    check (run_frequency in ('manual', 'per_episode')),
   config jsonb not null default '{}'::jsonb
     check (jsonb_typeof(config) = 'object'),
   created_at timestamptz not null default now(),
@@ -98,5 +99,5 @@ create policy "Admin-tier owners can delete their agent settings"
   );
 
 comment on table public.workspace_agents is
-  'Per-workspace agent preferences. Access is restricted to the owning Admin or Lifetime account.';
+  'Per-workspace editorial-agent preferences. Access is restricted to the owning Admin or Lifetime account; agents operate only on Podcasti creation assets.';
 
