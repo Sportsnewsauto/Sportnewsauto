@@ -20,9 +20,6 @@ from ai_provider_fallback import (
     generate_gemini_content,
 )
 
-from google import genai
-from google.genai import types
-
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "output" / "episode"
@@ -36,6 +33,7 @@ MODEL = os.getenv(
 
 AI_DISCLOSURE = "contains AI"
 MAX_ATTEMPTS = 6
+MAX_METADATA_CONTENT_REPAIR_ATTEMPTS = 2
 
 
 class MetadataContentRejectedError(RuntimeError):
@@ -46,11 +44,29 @@ from podcast_description import ensure_podcast_name_reference
 
 
 def validate_metadata_candidate(metadata, publication_terms=None):
-    """Reject a provider's metadata response before the fallback chain returns it."""
+    """Validate shape and Podcasti content policy before accepting provider output."""
+    if not isinstance(metadata, dict):
+        raise MetadataContentRejectedError("Metadata response is not a JSON object.")
+
+    for field_name in ("title", "description"):
+        value = metadata.get(field_name)
+        if not isinstance(value, str) or not value.strip():
+            raise MetadataContentRejectedError(
+                f"Generated metadata {field_name} is missing or empty."
+            )
+
+    tags = metadata.get("tags")
+    if not isinstance(tags, list) or not any(
+        isinstance(tag, str) and tag.strip() for tag in tags
+    ):
+        raise MetadataContentRejectedError(
+            "Generated metadata tags are missing or unusable."
+        )
+
     fields = (
-        ("title", str(metadata.get("title", ""))),
-        ("description", str(metadata.get("description", ""))),
-        ("tags", " ".join(str(tag) for tag in metadata.get("tags", []) if isinstance(tag, str))),
+        ("title", metadata["title"]),
+        ("description", metadata["description"]),
+        ("tags", " ".join(tag for tag in tags if isinstance(tag, str))),
     )
     for field_name, field_value in fields:
         if find_publication_mentions(field_value, publication_terms):
@@ -58,6 +74,76 @@ def validate_metadata_candidate(metadata, publication_terms=None):
                 f"Generated metadata {field_name} contains an external publication or source-feed name."
             )
     return metadata
+
+
+def parse_metadata_json(raw, provider_name):
+    """Parse one provider response into the exact metadata object Podcasti needs."""
+    try:
+        metadata = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        raise MetadataContentRejectedError(
+            f"{provider_name} did not return valid metadata JSON."
+        ) from None
+
+    if not isinstance(metadata, dict):
+        raise MetadataContentRejectedError(
+            f"{provider_name} metadata response is not a JSON object."
+        )
+
+    missing = [field for field in ("title", "description", "tags") if field not in metadata]
+    if missing:
+        raise MetadataContentRejectedError(
+            f"{provider_name} metadata is missing required fields."
+        )
+    return metadata
+
+
+def metadata_correction_prompt(prompt, error, provider_name):
+    """Ask the same provider to repair metadata without changing episode facts."""
+    reason = str(error).strip() or "The previous metadata response failed validation."
+    return (
+        prompt
+        + "\n\nMETADATA CORRECTION REQUIRED\n"
+        + f"Your previous {provider_name} response was rejected: {reason}\n"
+        + "Generate a corrected title, description, and tags. Preserve the supplied "
+        "episode facts and podcast identity. Follow every instruction in the original "
+        "prompt, especially the prohibition on all external publication and source "
+        "names. Return one valid JSON object only with title, description, and tags. "
+        "Do not explain the correction or add unsupported facts."
+    )
+
+
+def generate_validated_metadata_with_repair(
+    provider_name,
+    generate_response,
+    prompt,
+    publication_terms=None,
+):
+    """Retry a rejected metadata response once with a focused correction prompt."""
+    current_prompt = prompt
+    last_error = None
+    for attempt in range(1, MAX_METADATA_CONTENT_REPAIR_ATTEMPTS + 1):
+        try:
+            candidate = generate_response(current_prompt)
+            if isinstance(candidate, str):
+                candidate = parse_metadata_json(candidate, provider_name)
+            return validate_metadata_candidate(candidate, publication_terms)
+        except MetadataContentRejectedError as exc:
+            last_error = exc
+            if attempt >= MAX_METADATA_CONTENT_REPAIR_ATTEMPTS:
+                raise
+            print(
+                f"{provider_name} metadata failed validation; retrying the same provider "
+                "with a focused correction prompt.",
+                file=sys.stderr,
+                flush=True,
+            )
+            current_prompt = metadata_correction_prompt(
+                prompt, exc, provider_name
+            )
+    raise last_error or MetadataContentRejectedError(
+        f"{provider_name} could not produce valid metadata."
+    )
 
 
 def is_retryable_error(exc):
@@ -160,6 +246,8 @@ def generate_metadata(client, prompt, publication_terms=None):
 
     if groq_key and provider_enabled_for_run("groq"):
         model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
+        current_prompt = prompt
+        content_repair_attempts = 0
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 print(
@@ -174,7 +262,7 @@ def generate_metadata(client, prompt, publication_terms=None):
                     },
                     json={
                         "model": model,
-                        "messages": [{"role": "user", "content": prompt}],
+                        "messages": [{"role": "user", "content": current_prompt}],
                         "temperature": 0.4,
                         "max_completion_tokens": 2500,
                         "response_format": {"type": "json_object"},
@@ -184,15 +272,28 @@ def generate_metadata(client, prompt, publication_terms=None):
                 )
                 response.raise_for_status()
                 raw = response.json()["choices"][0]["message"]["content"]
-                metadata = json.loads(raw)
-                if not isinstance(metadata, dict):
-                    raise ValueError("Groq returned JSON that is not an object.")
-                missing = [field for field in required_fields if field not in metadata]
-                if missing:
-                    raise ValueError("Groq metadata is missing required fields.")
+                metadata = parse_metadata_json(raw, "Groq")
                 validate_metadata_candidate(metadata, publication_terms)
                 print(f"Groq metadata generated successfully with {model}.", flush=True)
                 return metadata
+            except MetadataContentRejectedError as exc:
+                last_provider_error = exc
+                if content_repair_attempts < MAX_METADATA_CONTENT_REPAIR_ATTEMPTS - 1:
+                    content_repair_attempts += 1
+                    current_prompt = metadata_correction_prompt(prompt, exc, "Groq")
+                    print(
+                        "Groq metadata failed content validation; retrying with a focused correction prompt.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    continue
+                disable_provider_for_run("groq")
+                print(
+                    "Groq metadata remained invalid after a correction attempt; moving to Gemini.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                break
             except Exception as exc:
                 last_provider_error = exc
                 if is_provider_quota_error(exc):
@@ -235,53 +336,65 @@ def generate_metadata(client, prompt, publication_terms=None):
 
     if gemini_keys and provider_enabled_for_run("gemini"):
         print(f"Trying Gemini metadata with {len(gemini_keys)} saved key(s).", flush=True)
-        try:
-            response = generate_gemini_content(
-                prompt,
-                gemini_keys,
-                model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
-                temperature=0.4,
-                max_output_tokens=2500,
-                response_mime_type="application/json",
-                max_attempts_per_key=2,
-            )
-            metadata = json.loads(response.text)
-            if not isinstance(metadata, dict):
-                raise ValueError("Gemini metadata response is not a JSON object.")
-            missing = [field for field in required_fields if field not in metadata]
-            if missing:
-                raise ValueError("Gemini metadata is missing required fields.")
-            validate_metadata_candidate(metadata, publication_terms)
-            print(
-                f"Gemini metadata generated successfully using backup key slot {response.key_number}.",
-                flush=True,
-            )
-            return metadata
-        except Exception as exc:
-            last_provider_error = exc
-            disable_provider_for_run("gemini")
-            print(
-                f"Gemini metadata unavailable after trying its saved key(s) ({type(exc).__name__}); "
-                "moving to OpenRouter.",
-                file=sys.stderr,
-                flush=True,
-            )
+        for key_number, api_key in enumerate(gemini_keys, start=1):
+            try:
+                metadata = generate_validated_metadata_with_repair(
+                    f"Gemini key slot {key_number}",
+                    lambda current_prompt, saved_key=api_key, slot=key_number: parse_metadata_json(
+                        generate_gemini_content(
+                            current_prompt,
+                            [saved_key],
+                            model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
+                            temperature=0.4,
+                            max_output_tokens=2500,
+                            response_mime_type="application/json",
+                            max_attempts_per_key=2,
+                            key_number_offset=slot - 1,
+                        ).text,
+                        "Gemini",
+                    ),
+                    prompt,
+                    publication_terms,
+                )
+                print(
+                    f"Gemini metadata generated successfully using saved key slot {key_number}.",
+                    flush=True,
+                )
+                return metadata
+            except Exception as exc:
+                last_provider_error = exc
+                print(
+                    f"Gemini key slot {key_number} could not produce acceptable metadata "
+                    f"({type(exc).__name__}); trying the next saved Gemini key.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        disable_provider_for_run("gemini")
+        print(
+            "All saved Gemini keys were tried for metadata; moving to OpenRouter.",
+            file=sys.stderr,
+            flush=True,
+        )
 
     if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
             print(
-                "Groq and Gemini did not generate metadata. "
-                "Trying OpenRouter's free Nemotron fallback.",
+                "Trying OpenRouter's free Nemotron fallback for metadata.",
                 flush=True,
             )
-            metadata = generate_openrouter_content(
+            metadata = generate_validated_metadata_with_repair(
+                "OpenRouter",
+                lambda current_prompt: generate_openrouter_content(
+                    current_prompt,
+                    openrouter_key,
+                    temperature=0.4,
+                    max_tokens=2500,
+                    required_json_fields=required_fields,
+                ),
                 prompt,
-                openrouter_key,
-                temperature=0.4,
-                max_tokens=2500,
-                required_json_fields=required_fields,
+                publication_terms,
             )
-            return validate_metadata_candidate(metadata, publication_terms)
+            return metadata
         except Exception as exc:
             disable_provider_for_run("openrouter")
             last_provider_error = exc
@@ -295,15 +408,20 @@ def generate_metadata(client, prompt, publication_terms=None):
     if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai"):
         try:
             print("Trying Cloudflare Workers AI Gemma 4 26B A4B for metadata.", flush=True)
-            metadata = generate_cloudflare_workers_ai_content(
+            metadata = generate_validated_metadata_with_repair(
+                "Cloudflare Workers AI",
+                lambda current_prompt: generate_cloudflare_workers_ai_content(
+                    current_prompt,
+                    cloudflare_token,
+                    cloudflare_account_id,
+                    temperature=0.4,
+                    max_tokens=2500,
+                    required_json_fields=required_fields,
+                ),
                 prompt,
-                cloudflare_token,
-                cloudflare_account_id,
-                temperature=0.4,
-                max_tokens=2500,
-                required_json_fields=required_fields,
+                publication_terms,
             )
-            return validate_metadata_candidate(metadata, publication_terms)
+            return metadata
         except Exception as exc:
             disable_provider_for_run("cloudflare_ai")
             last_provider_error = exc
@@ -317,18 +435,27 @@ def generate_metadata(client, prompt, publication_terms=None):
     if zai_key and provider_enabled_for_run("zai"):
         try:
             print("Trying Z.AI free GLM-4.7-Flash for metadata.", flush=True)
-            metadata = generate_zai_content(
+            metadata = generate_validated_metadata_with_repair(
+                "Z.AI",
+                lambda current_prompt: generate_zai_content(
+                    current_prompt,
+                    zai_key,
+                    temperature=0.4,
+                    max_tokens=2500,
+                    required_json_fields=required_fields,
+                ),
                 prompt,
-                zai_key,
-                temperature=0.4,
-                max_tokens=2500,
-                required_json_fields=required_fields,
+                publication_terms,
             )
-            return validate_metadata_candidate(metadata, publication_terms)
+            return metadata
         except Exception as exc:
             disable_provider_for_run("zai")
             last_provider_error = exc
-            print(f"Z.AI metadata unavailable ({type(exc).__name__}).", file=sys.stderr, flush=True)
+            print(
+                f"Z.AI metadata unavailable ({type(exc).__name__}).",
+                file=sys.stderr,
+                flush=True,
+            )
 
     raise RuntimeError(
         "All configured AI providers failed to generate podcast metadata. "

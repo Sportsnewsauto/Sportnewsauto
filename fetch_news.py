@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from news_coverage import normalize_region, story_matches_region
+from news_story_policy import promotional_story_reason
 
 
 ROOT = Path(__file__).resolve().parent
@@ -400,6 +401,13 @@ def main():
                 continue
 
             for story, published in feed_stories:
+                promotion_reason = promotional_story_reason(story)
+                if promotion_reason:
+                    print(
+                        f"Skipping promotional/ad-like RSS item ({promotion_reason}): {story.get('title', '')}",
+                        flush=True,
+                    )
+                    continue
                 if published < oldest_allowed:
                     continue
                 if published > now + timedelta(hours=1):
