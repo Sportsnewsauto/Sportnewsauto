@@ -33,6 +33,7 @@ from ai_provider_fallback import (
     parse_gemini_api_keys,
     generate_gemini_content,
 )
+from local_model_fallback import LOCAL_PROVIDER_MODELS, generate_local_model_content, local_model_providers
 
 
 ROOT = Path(__file__).resolve().parent
@@ -187,13 +188,59 @@ def generate_content_with_retry(
     }
     last_provider_error = None
     last_provider_name = None
+    local_provider_order = local_model_providers(provider_role)
     fallback_provider_configuration = ()
+
+    def try_local_models():
+        nonlocal last_provider_error, last_provider_name
+        for local_provider in local_provider_order:
+            if local_provider in excluded_providers or not provider_enabled_for_run(local_provider):
+                continue
+            label = LOCAL_PROVIDER_MODELS[local_provider]["label"]
+            try:
+                write_generation_activity(
+                    "provider_request",
+                    section_number=section_number,
+                    attempt=section_attempt,
+                    provider=label,
+                    message=f"Running {label} locally on this worker for {'script generation' if provider_role == 'generation' else 'targeted sentence repair'}.",
+                )
+                result = generate_local_model_content(
+                    prompt,
+                    local_provider,
+                    temperature=0.55 if provider_role == "generation" else 0.25,
+                    max_tokens=3500,
+                )
+                write_generation_activity(
+                    "provider_response",
+                    section_number=section_number,
+                    attempt=section_attempt,
+                    provider=label,
+                    message=f"{label} returned a local {'draft' if provider_role == 'generation' else 'sentence repair'}; Podcasti is validating it.",
+                )
+                print(f"{label} local inference succeeded.", flush=True)
+                return SimpleNamespace(text=result.text, provider=local_provider)
+            except Exception as exc:
+                disable_provider_for_run(local_provider)
+                last_provider_error = exc
+                last_provider_name = label
+                print(
+                    f"{label} local inference unavailable ({type(exc).__name__}); "
+                    "moving to the next configured provider.",
+                    flush=True,
+                )
+        return None
+
     if provider_role == "generation":
         provider_configuration = (
             ("groq", "Groq", bool(groq_key)),
             ("openrouter", "OpenRouter free router", bool(openrouter_key)),
             ("zai", "Z.AI", bool(zai_key)),
             ("nvidia_nim", "NVIDIA NIM", bool(nvidia_nim_key)),
+            *tuple(
+                (provider, LOCAL_PROVIDER_MODELS[provider]["label"], True)
+                for provider in local_provider_order
+            ),
         )
         # Gemini and Cloudflare are emergency full-section generators after
         # the open-weight generation pool has been exhausted.
@@ -206,6 +253,10 @@ def generate_content_with_retry(
         provider_configuration = (
             ("gemini", "Gemini", bool(gemini_keys)),
             ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
+            *tuple(
+                (provider, LOCAL_PROVIDER_MODELS[provider]["label"], True)
+                for provider in local_provider_order
+            ),
             ("nvidia_nim", "NVIDIA NIM", bool(nvidia_nim_key)),
             ("openrouter", "OpenRouter free router", bool(openrouter_key)),
             ("zai", "Z.AI", bool(zai_key)),
@@ -436,9 +487,14 @@ def generate_content_with_retry(
             last_provider_name = "Cloudflare Workers AI"
             print(
                 f"Cloudflare Workers AI unavailable ({type(exc).__name__}); "
-                "no additional sentence-repair provider is configured.",
+                "trying local models and the remaining repair providers.",
                 flush=True,
             )
+
+    if provider_role == "repair":
+        local_response = try_local_models()
+        if local_response is not None:
+            return local_response
 
     if provider_role == "generation" and zai_key and provider_enabled_for_run("zai") and "zai" not in excluded_providers:
         try:
@@ -579,11 +635,15 @@ def generate_content_with_retry(
             disable_provider_for_run("nvidia_nim")
             last_provider_error = exc
             last_provider_name = "NVIDIA NIM generation"
-            print(f"NVIDIA NIM generation unavailable ({type(exc).__name__}); moving to emergency fallbacks.", flush=True)
+            print(f"NVIDIA NIM generation unavailable ({type(exc).__name__}); trying local models.", flush=True)
 
-    # Last-resort draft generation: only reached after Groq, OpenRouter, Z.AI,
-    # and NVIDIA NIM have failed for this section. Gemini and Cloudflare are
-    # retained as emergency generation providers.
+    if provider_role == "generation":
+        local_response = try_local_models()
+        if local_response is not None:
+            return local_response
+
+    # Last-resort hosted full-draft fallback after the external primary and
+    # local open-weight generators have failed for this section.
     if provider_role == "generation" and gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
         print(
             f"Primary script generators failed; trying Gemini as the first emergency full-script fallback "
@@ -669,11 +729,11 @@ def generate_content_with_retry(
         if provider_role == "generation":
             raise RuntimeError(
                 "Connect and verify at least one script-generation provider or emergency fallback: "
-                "Groq, OpenRouter, Z.AI, NVIDIA NIM, Google Gemini, or Cloudflare Workers AI."
+                "Groq, OpenRouter, Z.AI, NVIDIA NIM, local Qwen/Gemma, Google Gemini, or Cloudflare Workers AI."
             )
         raise RuntimeError(
             "Connect and verify at least one sentence-repair provider: "
-            "Google Gemini, Cloudflare Workers AI, NVIDIA NIM, OpenRouter, or Z.AI."
+            "Google Gemini, Cloudflare Workers AI, local Qwen/Gemma, NVIDIA NIM, OpenRouter, or Z.AI."
         )
     error_type = type(last_provider_error).__name__ if last_provider_error is not None else "NoProviderResponse"
     write_generation_activity(
