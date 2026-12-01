@@ -83,7 +83,7 @@ class EditorialAgentWorkerTests(unittest.TestCase):
         self.assertTrue(body["payload"]["thumbnail_review_pending"])
         self.assertEqual(body["payload"]["thumbnail_review_retry_count"], 1)
         self.assertEqual(body["payload"]["generation_checkpoint"], checkpoint)
-        self.assertIn("same episode", body["last_error"])
+        self.assertIn("saved script", body["last_error"])
 
     def test_thumbnail_process_environment_never_contains_hosting_credentials(self):
         environment = {
