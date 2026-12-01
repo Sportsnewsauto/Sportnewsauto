@@ -649,6 +649,17 @@ def generate_thumbnail(
 
     cover = compose_cover(background, title, category)
     details = save_thumbnail(cover, output_path)
+    title_review_passed = title_review.get("status") in {"passed", "corrected_and_passed"}
+    title_review_disabled = title_review.get("status") == "disabled"
+    background_review_passed = (
+        background_review.get("status") in {"passed", "passed_with_text_free_fallback"}
+    )
+    overall_review_status = (
+        "passed" if title_review_passed and background_review_passed
+        else "reviewer_disabled" if title_review_disabled
+        else "needs_manual_title_review" if not title_review_passed
+        else "passed_with_fallback"
+    )
     info = {
         **details,
         "provider": provider,
@@ -658,7 +669,7 @@ def generate_thumbnail(
         "title_rendered_from_metadata_text": True,
         "review": {
             "agent": "thumbnail_reviewer",
-            "status": "passed" if background_review.get("status", "").startswith("passed") or background_review.get("status") == "passed" else "passed_with_fallback",
+            "status": overall_review_status,
             "title_spelling": title_review,
             "background_text": background_review,
             "rejections_triggered_repairs": True,
