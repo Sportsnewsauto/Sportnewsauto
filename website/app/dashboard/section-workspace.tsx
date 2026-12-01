@@ -289,20 +289,32 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
 
 function EpisodesList() {
   const supabase = useMemo(() => createClient(), []);
-  const [episodes, setEpisodes] = useState<Array<{ id: string; title: string; status: string; created_at: string; published_at: string | null }>>([]);
+  const [episodes, setEpisodes] = useState<Array<{
+    id: string;
+    title: string;
+    status: string;
+    created_at: string;
+    published_at: string | null;
+    spreaker_episode_id: string | null;
+  }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [repairingId, setRepairingId] = useState<string | null>(null);
+  const [repairQueuedIds, setRepairQueuedIds] = useState<Set<string>>(new Set());
   const [dailyLimit, setDailyLimit] = useState(1);
   const [plan, setPlan] = useState("free");
   const [isPaid, setIsPaid] = useState(false);
+  const [canRepairThumbnails, setCanRepairThumbnails] = useState(false);
+
   useEffect(() => {
     let active = true;
     void supabase.from("workspaces").select("plan,daily_episode_limit,subscription_status,subscription_expires_at").maybeSingle().then(({ data }) => {
       if (active && data) {
         setPlan(data.plan);
         setDailyLimit(data.daily_episode_limit);
+        setCanRepairThumbnails(data.plan === "admin" || data.plan === "lifetime");
         const expiry = data.subscription_expires_at ? Date.parse(data.subscription_expires_at) : 0;
         setIsPaid(
           data.plan === "admin" ||
@@ -311,7 +323,7 @@ function EpisodesList() {
         );
       }
     });
-    void supabase.from("episodes").select("id,title,status,created_at,published_at").order("created_at", { ascending: false }).limit(50)
+    void supabase.from("episodes").select("id,title,status,created_at,published_at,spreaker_episode_id").order("created_at", { ascending: false }).limit(50)
       .then(({ data, error }) => {
         if (!active) return;
         if (error) setError("Episode records are not ready. Apply migration 0002 in Supabase and refresh.");
@@ -349,13 +361,58 @@ function EpisodesList() {
     setPublishingId(null);
   }
 
+  async function repairThumbnail(episodeId: string) {
+    setRepairingId(episodeId);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/episodes/repair-thumbnail", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ episode_id: episodeId }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(typeof result.error === "string" ? result.error : "Could not queue this thumbnail repair.");
+        return;
+      }
+      setRepairQueuedIds(current => new Set(current).add(episodeId));
+      setNotice(typeof result.message === "string"
+        ? result.message
+        : "Thumbnail repair queued. Only the image on the existing Spreaker episode will be replaced.");
+    } catch {
+      setError("Could not contact Podcasti to queue the thumbnail repair. Refresh and try again.");
+    } finally {
+      setRepairingId(null);
+    }
+  }
+
+  const planLabel = plan === "lifetime"
+    ? "Lifetime full access: unlimited episodes"
+    : plan === "admin"
+      ? "Platform Admin: unlimited episodes"
+      : isPaid
+        ? `Paid plan: ${dailyLimit} per day`
+        : `Free plan: ${dailyLimit} per day`;
+
   return <section className="dash-main">
-    <div className="dash-top"><div><p className="section-kicker">WORKSPACE</p><h1>Episodes</h1><p>Generated and published episodes for this account.</p></div><span className="pill">{plan === "lifetime" ? "Lifetime full access: unlimited episodes" : plan === "admin" ? "Platform Admin: unlimited episodes" : isPaid ? `Paid plan: ${dailyLimit} per day` : `Free plan: ${dailyLimit} per day`}</span></div>
+    <div className="dash-top"><div><p className="section-kicker">WORKSPACE</p><h1>Episodes</h1><p>Generated and published episodes for this account.</p></div><span className="pill">{planLabel}</span></div>
     <div className="panel">
       {error && <Notice error>{error}</Notice>}
       {notice && <Notice>{notice}</Notice>}
+      {canRepairThumbnails && <p className="microcopy">Quick repair replaces a bad thumbnail on an existing Spreaker episode. It does not regenerate the script or audio, create another episode, or change its publication status.</p>}
       {loading ? <p>Loading episodes…</p> : episodes.length === 0 ? <><h2>No episodes yet</h2><p>Episode generation is not connected to the website worker yet. When the worker is connected, your drafts and published episodes will appear here.</p></> :
-        <div className="table-scroll"><table className="data-table"><thead><tr><th>Episode</th><th>Status</th><th>Created</th><th>Published</th><th>Action</th></tr></thead><tbody>{episodes.map(e => <tr key={e.id}><td>{e.title}</td><td><span className="pill">{e.status}</span></td><td>{new Date(e.created_at).toLocaleString()}</td><td>{e.published_at ? new Date(e.published_at).toLocaleString() : "—"}</td><td>{e.status === "draft" ? <button className="btn btn-primary btn-small" disabled={publishingId !== null} onClick={() => void publishNow(e.id)}>{publishingId === e.id ? "Queuing…" : "Publish now"}</button> : e.status === "queued" ? "Waiting for worker" : "—"}</td></tr>)}</tbody></table></div>}
+        <div className="table-scroll"><table className="data-table"><thead><tr><th>Episode</th><th>Status</th><th>Created</th><th>Published</th><th>Actions</th></tr></thead><tbody>{episodes.map(e => {
+          const actions = (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              {e.status === "draft" && <button className="btn btn-primary btn-small" disabled={publishingId !== null} onClick={() => void publishNow(e.id)}>{publishingId === e.id ? "Queuing…" : "Publish now"}</button>}
+              {e.status === "queued" && "Waiting for worker"}
+              {canRepairThumbnails && e.spreaker_episode_id && <button className="btn btn-outline btn-small" disabled={repairingId !== null || repairQueuedIds.has(e.id)} onClick={() => void repairThumbnail(e.id)}>{repairingId === e.id ? "Repairing…" : repairQueuedIds.has(e.id) ? "Repair queued" : "Quick repair thumbnail"}</button>}
+              {!e.spreaker_episode_id && !(e.status === "draft" || e.status === "queued") && "—"}
+            </div>
+          );
+          return <tr key={e.id}><td>{e.title}</td><td><span className="pill">{e.status}</span></td><td>{new Date(e.created_at).toLocaleString()}</td><td>{e.published_at ? new Date(e.published_at).toLocaleString() : "—"}</td><td>{actions}</td></tr>;
+        })}</tbody></table></div>}
     </div>
   </section>;
 }
