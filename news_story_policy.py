@@ -13,44 +13,44 @@ _PROMOTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "promotion_code",
         re.compile(
-            r"\\b(?:promo(?:tional)?|coupon|voucher|referral|discount|bonus)\\s+code\\b"
-            r"|\\buse\\s+(?:the\\s+)?(?:promo(?:tional)?\\s+|coupon\\s+|voucher\\s+|referral\\s+|discount\\s+|bonus\\s+)?code\\b",
+            r"\b(?:promo(?:tional)?|coupon|voucher|referral|discount|bonus)\s+code\b"
+            r"|\buse\s+(?:the\s+)?(?:promo(?:tional)?\s+|coupon\s+|voucher\s+|referral\s+|discount\s+|bonus\s+)?code\b",
             re.IGNORECASE,
         ),
     ),
     (
         "sponsored_or_affiliate_content",
         re.compile(
-            r"\\b(?:sponsored(?:\\s+(?:content|post|article))?|paid\\s+partnership|"
-            r"advertorial|promotional\\s+content|affiliate\\s+(?:content|link|offer)|"
-            r"partner\\s+content)\\b",
+            r"\b(?:sponsored(?:\s+(?:content|post|article))?|paid\s+partnership|"
+            r"advertorial|promotional\s+content|affiliate\s+(?:content|link|offer)|"
+            r"partner\s+content)\b",
             re.IGNORECASE,
         ),
     ),
     (
         "sign_up_or_deposit_offer",
         re.compile(
-            r"\\b(?:sign[ -]?up\\s+(?:bonus|offer)|welcome\\s+(?:bonus|offer)|"
-            r"deposit\\s+(?:bonus|match)|risk[ -]?free\\s+bets?|free\\s+bets?|"
-            r"bet\\s+credits|odds\\s+boost)\\b",
+            r"\b(?:sign[ -]?up\s+(?:bonus|offer)|welcome\s+(?:bonus|offer)|"
+            r"deposit\s+(?:bonus|match)|risk[ -]?free\s+bets?|free\s+bets?|"
+            r"bet\s+credits|odds\s+boost)\b",
             re.IGNORECASE,
         ),
     ),
     (
         "cash_bonus_offer",
         re.compile(
-            r"(?:\\b(?:get|claim|receive|unlock|redeem|earn|grab)\\b[^.]{0,55})?"
-            r"(?:[$£€]\\s?\\d{1,6}(?:[,.]\\d{1,2})?|\\b\\d{1,6}\\s?(?:USD|GBP|EUR|dollars?)\\b)"
-            r"\\s*(?:welcome\\s+|sign[ -]?up\\s+|cash\\s+|free\\s+)?"
-            r"(?:bonus|betting\\s+credits?|free\\s+bets?)\\b",
+            r"(?:\b(?:get|claim|receive|unlock|redeem|earn|grab)\b[^.]{0,55})?"
+            r"(?:[$£€]\s?\d{1,6}(?:[,.]\d{1,2})?|\b\d{1,6}\s?(?:USD|GBP|EUR|dollars?)\b)"
+            r"\s*(?:welcome\s+|sign[ -]?up\s+|cash\s+|free\s+)?"
+            r"(?:bonus|betting\s+credits?|free\s+bets?)\b",
             re.IGNORECASE,
         ),
     ),
     (
         "promotional_call_to_action",
         re.compile(
-            r"\\b(?:claim\\s+(?:your\\s+)?offer|join\\s+now|sign\\s+up\\s+today|"
-            r"register\\s+now|bet\\s+now|redeem\\s+your\\s+offer)\\b",
+            r"\b(?:claim\s+(?:your\s+)?offer|join\s+now|sign\s+up\s+today|"
+            r"register\s+now|bet\s+now|redeem\s+your\s+offer)\b",
             re.IGNORECASE,
         ),
     ),
@@ -64,7 +64,7 @@ def promotional_story_reason(story: dict[str, Any] | None) -> str | None:
 
     title = str(story.get("title") or "")
     summary = str(story.get("summary") or "")
-    text = f"{title}\\n{summary}".strip()
+    text = f"{title}\n{summary}".strip()
 
     if not text:
         return None
