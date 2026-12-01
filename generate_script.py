@@ -223,7 +223,7 @@ def generate_content_with_retry(
         )
     if unavailable_providers:
         print(
-            "Temporarily unavailable for this generation process after a provider "
+            f"Temporarily unavailable for this {role_label} process after a provider "
             "service, credential, or quota failure: " + ", ".join(unavailable_providers),
             flush=True,
         )
@@ -412,7 +412,7 @@ def generate_content_with_retry(
             last_provider_name = "Cloudflare Workers AI"
             print(
                 f"Cloudflare Workers AI unavailable ({type(exc).__name__}); "
-                "moving to Z.AI if configured.",
+                "no additional sentence-repair provider is configured.",
                 flush=True,
             )
 
