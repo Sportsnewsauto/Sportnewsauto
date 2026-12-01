@@ -1258,7 +1258,7 @@ def truncate_sections_to_character_limit(
 
         candidate = section[:available]
         sentence_ends = list(
-            re.finditer(r"[.!?](?=\\s|$)", candidate)
+            re.finditer(r"[.!?](?=\s|$)", candidate)
         )
         if sentence_ends:
             truncated = candidate[:sentence_ends[-1].end()].rstrip()
