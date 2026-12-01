@@ -98,7 +98,7 @@ class NarrationLengthLimitTests(unittest.TestCase):
             )
 
         self.assertGreater(len(result), 8000)
-        self.assertEqual(result, generated)
+        self.assertEqual(result, generated.strip())
         self.assertLessEqual(len(result), remaining_episode_budget)
 
     def test_generation_prompt_describes_a_shared_budget_not_a_section_cap(self):
