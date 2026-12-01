@@ -119,7 +119,6 @@ class SectionProviderRotationTests(unittest.TestCase):
         repair_prompt = prompts[1][0]
         self.assertIn('"exact_token_to_replace": "US"', repair_prompt)
         self.assertIn('"exact_token_to_replace": "3-1"', repair_prompt)
-        self.assertNotIn("Do not return the sentence", "")  # prompt is token-only, not a sentence rewrite
         self.assertIn("Do not return the sentence, paragraph, section, or full script.", repair_prompt)
         self.assertNotIn("The US team won 3-1 after a difficult match with several late chances.", repair_prompt)
 
