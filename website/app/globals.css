@@ -284,14 +284,9 @@ h1{font-size:clamp(42px,5.4vw,64px);line-height:1.06;margin:20px 0}
 @media(max-width:560px){.agent-scope-panel{padding:14px}.agent-save-bar{align-items:stretch;flex-direction:column}.agent-save-bar .btn{width:100%}}
 
 
-/* Spreaker Account Manager permission controls */
-.agent-spreaker-policy{display:grid;gap:10px;margin-top:14px;padding:13px;border:1px solid var(--line);border-radius:11px;background:#f8faff}
-.agent-spreaker-policy>strong{font-size:12px}
-.agent-permission-toggle{display:flex;align-items:flex-start;gap:8px;font-size:11px;line-height:1.5;color:var(--muted)}
-.agent-permission-toggle input{width:15px;height:15px;flex:0 0 15px;margin-top:1px;accent-color:var(--blue)}
-.agent-policy-footnote{margin:0;font-size:10px;line-height:1.55;color:var(--muted)}
 
-
-.agent-spreaker-ai-warning{margin:14px 0;padding:14px 16px;border:1px solid #e8c87d;border-radius:12px;background:#fff9e9}
-.agent-spreaker-ai-warning strong{display:block;font-size:12px;color:#79520a}
-.agent-spreaker-ai-warning p{font-size:11px;line-height:1.65;color:#725b31;margin:6px 0 0}
+/* Podcast editorial agent stages */
+.agent-stage{display:inline-block!important;min-height:0!important;margin:0 0 8px!important;padding:4px 7px;border-radius:6px;background:#eef4ff;color:var(--blue)!important;font-size:10px!important;font-weight:700}
+.agent-pipeline-note{margin-top:14px;padding:15px 16px;border:1px solid #dce8ff;border-radius:12px;background:#f7faff}
+.agent-pipeline-note strong{display:block;font-size:12px}
+.agent-pipeline-note p{margin:6px 0 0;color:var(--muted);font-size:11px;line-height:1.7}
