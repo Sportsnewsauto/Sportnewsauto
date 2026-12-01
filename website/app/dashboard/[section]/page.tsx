@@ -4,11 +4,13 @@ import SectionWorkspace from "../section-workspace";
 import IntegrationManager from "../integration-manager";
 import FeedsManager from "../feeds-manager";
 import AdvertisingManager from "../advertising-manager";
+import AgentsManager from "../agents-manager";
 
 const supportedSections = new Set([
   "api-connections", "rss-feed",
   "ai-configuration", "audio-settings", "ad-slots",
   "advertising", "publishing-schedule", "episodes", "subscription", "settings",
+  "agents",
 ]);
 
 export default async function DashboardSectionPage({ params }: { params: Promise<{ section: string }> }) {
@@ -20,6 +22,20 @@ export default async function DashboardSectionPage({ params }: { params: Promise
   const supabase = await createClient();
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error || !user) redirect("/login");
+
+  if (section === "agents") {
+    const { data: workspace, error: workspaceError } = await supabase
+      .from("workspaces")
+      .select("plan")
+      .eq("owner_id", user.id)
+      .maybeSingle();
+
+    // Agents are reserved for protected Admin and permanent Lifetime plans.
+    // The API and database apply the same gate independently.
+    if (workspaceError || !workspace || !["admin", "lifetime"].includes(workspace.plan)) notFound();
+
+    return <AgentsManager />;
+  }
 
   if (section === "api-connections") {
     return <section className="dash-main">
