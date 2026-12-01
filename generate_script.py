@@ -1200,6 +1200,81 @@ def truncate_narration_to_sentence_boundary(text, maximum_characters):
     return candidate[:boundary].rstrip(" ,;:") + "."
 
 
+def narration_generation_budget(
+    minimum_total: int,
+    target_total: int,
+    maximum_total: int,
+) -> tuple[int, int, int]:
+    """Return body target, body ceiling, and reserved conclusion budget."""
+    if not minimum_total <= target_total <= maximum_total:
+        raise ValueError("Narration target must sit between the required minimum and hard maximum.")
+
+    if minimum_total >= 50000:
+        reserve, buffer, target_backoff = 2500, 2000, 500
+    elif minimum_total >= 15000:
+        reserve, buffer, target_backoff = 2000, 1000, 500
+    else:
+        reserve, buffer, target_backoff = 1000, 500, 250
+
+    available_headroom = maximum_total - minimum_total
+    reserve = min(reserve, max(0, available_headroom // 2))
+    body_limit = maximum_total - reserve
+    body_target = min(
+        body_limit,
+        max(minimum_total + buffer, target_total - target_backoff),
+    )
+    return max(minimum_total, body_target), body_limit, reserve
+
+
+def reopen_completed_conclusion_for_extension(
+    sections: list[str],
+    conclusion_completed: bool,
+    body_target: int,
+) -> tuple[list[str], bool]:
+    """Move an old conclusion out of the way when a raised target needs more body."""
+    if not conclusion_completed or not sections:
+        return sections, conclusion_completed
+    if len("\n\n".join(sections).strip()) >= body_target:
+        return sections, conclusion_completed
+    return sections[:-1], False
+
+
+def truncate_sections_to_character_limit(
+    sections: list[str],
+    maximum_characters: int,
+) -> list[str]:
+    """Trim a resumed script at a sentence or word boundary without crossing its cap."""
+    kept: list[str] = []
+    remaining = maximum_characters
+    for section in sections:
+        separator = 2 if kept else 0
+        available = remaining - separator
+        if available <= 0:
+            break
+        if len(section) <= available:
+            kept.append(section)
+            remaining -= separator + len(section)
+            continue
+
+        candidate = section[:available]
+        sentence_ends = list(
+            re.finditer(r"[.!?](?:[\"'’”)}\\]]*)?(?=\\s|$)", candidate)
+        )
+        if sentence_ends:
+            truncated = candidate[:sentence_ends[-1].end()].rstrip()
+        else:
+            word_end = candidate.rfind(" ")
+            truncated = (
+                candidate[:word_end].rstrip(" ,;:") + "."
+                if word_end > 0
+                else ""
+            )
+        if truncated:
+            kept.append(truncated)
+        break
+    return kept
+
+
 def save_progress(
     path,
     story,
@@ -1361,19 +1436,10 @@ def main():
         )
     MINIMUM_TOTAL_CHARACTERS = minimum_total
     MAXIMUM_TOTAL_CHARACTERS = maximum_total
-    enforce_paid_character_window = minimum_total >= 50000 and maximum_total >= 50000
-    if enforce_paid_character_window:
-        conclusion_reserve = min(2500, max(0, maximum_total - minimum_total))
-        body_limit = maximum_total - conclusion_reserve
-        # Generate a buffer above the hard minimum so small editorial sentence
-        # repairs cannot turn a valid script into a 49,990-character failure.
-        body_target = min(
-            body_limit,
-            max(minimum_total + 2000, target_total - 500),
-        )
-    else:
-        body_limit = None
-        body_target = target_total
+    enforce_character_window = True
+    body_target, body_limit, conclusion_reserve = narration_generation_budget(
+        minimum_total, target_total, maximum_total
+    )
     publication_terms = load_publication_terms(story=story, config=config)
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1383,9 +1449,19 @@ def main():
     progress_file = OUTPUT_DIR / "sections_progress.json"
     completed = []
     conclusion_completed = False
+    previous_maximum_total = maximum_total
+    checkpoint_adjusted = False
     if progress_file.exists():
         try:
             saved_progress = read_json(progress_file)
+            if isinstance(saved_progress, dict):
+                try:
+                    previous_maximum_total = int(
+                        saved_progress.get("previous_maximum_narration_characters")
+                        or maximum_total
+                    )
+                except (TypeError, ValueError):
+                    previous_maximum_total = maximum_total
             if (
                 isinstance(saved_progress, dict)
                 and saved_progress.get("headline") == story.get("title")
@@ -1415,6 +1491,41 @@ def main():
                 flush=True,
             )
 
+    current_total = len("\n\n".join(completed).strip())
+    if previous_maximum_total > maximum_total and current_total > body_limit:
+        completed = truncate_sections_to_character_limit(completed, body_limit)
+        conclusion_completed = False
+        checkpoint_adjusted = True
+        current_total = len("\n\n".join(completed).strip())
+        print(
+            f"Adjusted an older checkpoint to the current {maximum_total:,}-character plan cap; "
+            "the final conclusion will be regenerated.",
+            flush=True,
+        )
+
+    completed, reopened_conclusion = reopen_completed_conclusion_for_extension(
+        completed, conclusion_completed, body_target
+    )
+    if reopened_conclusion != conclusion_completed:
+        conclusion_completed = reopened_conclusion
+        checkpoint_adjusted = True
+        print(
+            "Moved the saved conclusion to the end because the current plan target is higher; "
+            "accepted body sections remain unchanged.",
+            flush=True,
+        )
+
+    if checkpoint_adjusted:
+        save_generation_section_progress(
+            progress_file,
+            story,
+            completed,
+            conclusion_completed=conclusion_completed,
+            target_total=target_total,
+            minimum_total=minimum_total,
+            maximum_total=maximum_total,
+        )
+
     previous_summary = "\n".join(
         section[:1500] for section in completed[-3:]
     )[-3000:]
@@ -1426,7 +1537,7 @@ def main():
     print(f"Required final minimum: {minimum_total}", flush=True)
     print(f"Account narration target: {target_total}", flush=True)
     print(f"Maximum narration: {maximum_total}", flush=True)
-    print(f"Per-section generation limit: {8000 if enforce_paid_character_window else 'not configured'}", flush=True)
+    print("Per-section generation limit: up to 8,000 characters within the plan budget", flush=True)
     print("=" * 55, flush=True)
 
     while True:
@@ -1437,15 +1548,13 @@ def main():
             break
 
         section_number = len(completed) + 1
-        max_section_characters = None
-        if enforce_paid_character_window:
-            separator_characters = 2 if completed else 0
-            remaining_body_characters = body_limit - current_total - separator_characters
-            if remaining_body_characters <= 0:
-                raise RuntimeError(
-                    "The narration reached its reserved body limit before the target was met."
-                )
-            max_section_characters = min(8000, remaining_body_characters)
+        separator_characters = 2 if completed else 0
+        remaining_body_characters = body_limit - current_total - separator_characters
+        if remaining_body_characters <= 0:
+            raise RuntimeError(
+                "The narration reached its reserved body limit before the target was met."
+            )
+        max_section_characters = min(8000, remaining_body_characters)
 
         narration = generate_section(
             client=client,
@@ -1501,16 +1610,15 @@ def main():
             message="The account narration target has been reached. Generating the episode conclusion inside the remaining character budget.",
         )
         current_total = len("\n\n".join(completed))
-        max_conclusion_characters = None
-        if enforce_paid_character_window:
-            max_conclusion_characters = min(
-                4000,
-                maximum_total - current_total - (2 if completed else 0),
+        max_conclusion_characters = min(
+            4000,
+            conclusion_reserve,
+            maximum_total - current_total - (2 if completed else 0),
+        )
+        if max_conclusion_characters <= 0:
+            raise RuntimeError(
+                "No character budget remains for the required episode conclusion."
             )
-            if max_conclusion_characters <= 0:
-                raise RuntimeError(
-                    "No character budget remains for the required episode conclusion."
-                )
 
         conclusion = generate_section(
             client=client,
@@ -1539,7 +1647,7 @@ def main():
         story,
         completed,
         minimum_total,
-        maximum_total if enforce_paid_character_window else None,
+        maximum_total,
     )
     write_generation_activity(
         "script_complete",
