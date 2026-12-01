@@ -17,6 +17,11 @@ class StubDB:
         self.rows = rows or []
         self.error = error
         self.calls = []
+        self.patches = []
+
+    def patch(self, table, params, body):
+        self.patches.append((table, params, body))
+        return [{"id": "job-1"}]
 
     def select(self, table, **params):
         self.calls.append((table, params))
@@ -55,6 +60,30 @@ class EditorialAgentWorkerTests(unittest.TestCase):
         db = StubDB(error=RuntimeError("relation workspace_agents does not exist"))
         settings = tenant_worker.load_workspace_editorial_agents(db, "owner-1", "admin")
         self.assertTrue(settings["thumbnail_reviewer"]["enabled"])
+
+    def test_thumbnail_review_timeout_requeues_job_with_accepted_script_checkpoint(self):
+        db = StubDB()
+        checkpoint = {
+            "story": {"title": "The same selected story"},
+            "sections": ["Accepted first section.", "Accepted second section."],
+            "script_complete": True,
+        }
+        payload = {"generation_checkpoint": checkpoint}
+
+        tenant_worker.queue_thumbnail_review_retry(
+            db, "job-1", payload, TimeoutError("review exceeded worker window")
+        )
+
+        self.assertEqual(len(db.patches), 1)
+        table, params, body = db.patches[0]
+        self.assertEqual(table, "publishing_jobs")
+        self.assertEqual(params["status"], "eq.processing")
+        self.assertEqual(body["status"], "queued")
+        self.assertEqual(body["worker_id"], None)
+        self.assertTrue(body["payload"]["thumbnail_review_pending"])
+        self.assertEqual(body["payload"]["thumbnail_review_retry_count"], 1)
+        self.assertEqual(body["payload"]["generation_checkpoint"], checkpoint)
+        self.assertIn("same episode", body["last_error"])
 
     def test_thumbnail_process_environment_never_contains_hosting_credentials(self):
         environment = {
