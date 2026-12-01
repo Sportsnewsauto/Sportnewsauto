@@ -3,7 +3,7 @@ import os
 import re
 import sys
 import unittest
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 # The lightweight worker CI environment exercises provider selection without
@@ -51,6 +51,19 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             "PODCASTI_JOB_SOURCE": "manual",
         }, clear=False):
             self.assertTrue(editorial_agents._agent_enabled("script_editor"))
+
+    def test_rejected_review_round_rotates_from_gemini_to_cloudflare(self):
+        with patch.object(
+            editorial_agents,
+            "generate_content_with_retry",
+            return_value=SimpleNamespace(text='{"decision":"approved"}'),
+        ) as reviewer:
+            editorial_agents._call_reviewer("review prompt", 1)
+            editorial_agents._call_reviewer("repair prompt", 2)
+
+        self.assertEqual(reviewer.call_args_list[0].kwargs["excluded_providers"], set())
+        self.assertEqual(reviewer.call_args_list[1].kwargs["excluded_providers"], {"gemini"})
+        self.assertEqual(reviewer.call_args_list[0].kwargs["provider_role"], "repair")
 
     def test_disabled_agent_is_skipped(self):
         settings = {
