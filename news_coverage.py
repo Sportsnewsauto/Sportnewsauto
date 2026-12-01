@@ -49,7 +49,7 @@ REGION_ALIASES = {
 REGION_TERMS = {
     "US": (
         "united states", "united states of america", "u.s.a", "u.s.", "usa",
-        "american", "americans", "u.s. government", "us government",
+        "american", "americans", "us", "u.s. government", "us government",
         "white house", "capitol hill", "congress", "senate",
         "house of representatives", "supreme court", "federal reserve",
         "wall street", "pentagon", "fbi", "cia", "department of justice",
@@ -126,7 +126,6 @@ REGION_TERMS = {
     "RW": ("rwanda", "rwandan", "kigali"),
     "SO": ("somalia", "somali", "mogadishu"),
     "SD": ("sudan", "sudanese", "khartoum"),
-    "FR": ("france", "french", "paris", "marseille", "lyon"),
     "NL": ("netherlands", "dutch", "amsterdam", "rotterdam"),
     "BE": ("belgium", "belgian", "brussels"),
     "CH": ("switzerland", "swiss", "geneva", "zurich"),
