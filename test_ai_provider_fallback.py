@@ -7,7 +7,8 @@ import requests
 
 from ai_provider_fallback import (
     CLOUDFLARE_WORKERS_AI_MODEL,
-    OPENROUTER_FREE_MODELS,
+    OPENROUTER_FREE_ROUTER_MODEL,
+    NVIDIA_NIM_MODEL,
     OPENROUTER_MAX_ATTEMPTS,
     ZAI_MODEL,
     FreeProviderError,
@@ -15,6 +16,7 @@ from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
     generate_zai_content,
+    generate_nvidia_nim_content,
     is_provider_quota_error,
     RUN_DISABLED_PROVIDERS,
     disable_provider_for_run,
@@ -43,7 +45,7 @@ def fake_response(payload, status=200, text=None):
 class OpenRouterFallbackTests(unittest.TestCase):
     @patch("ai_provider_fallback.time.sleep")
     @patch("ai_provider_fallback.requests.post")
-    def test_uses_only_the_two_free_open_weight_models(self, post, sleep):
+    def test_routes_only_through_openrouter_free_model_pool(self, post, sleep):
         post.return_value = fake_response({
             "choices": [{"message": {"content": "An original test script."}}],
         })
@@ -53,8 +55,9 @@ class OpenRouterFallbackTests(unittest.TestCase):
         self.assertIsInstance(result, SimpleNamespace)
         self.assertEqual(result.text, "An original test script.")
         payload = post.call_args.kwargs["json"]
-        self.assertEqual(payload["models"], list(OPENROUTER_FREE_MODELS))
-        self.assertTrue(all(model.endswith(":free") for model in payload["models"]))
+        self.assertEqual(payload["model"], OPENROUTER_FREE_ROUTER_MODEL)
+        self.assertEqual(OPENROUTER_FREE_ROUTER_MODEL, "openrouter/free")
+        self.assertNotIn("models", payload)
         self.assertEqual(
             post.call_args.kwargs["headers"]["Authorization"],
             "Bearer test-openrouter-key",
@@ -131,6 +134,19 @@ class OpenRouterFallbackTests(unittest.TestCase):
 
 class AdditionalProviderFallbackTests(unittest.TestCase):
     ACCOUNT_ID = "a" * 32
+
+    @patch("ai_provider_fallback.requests.post")
+    def test_nvidia_nim_uses_fixed_free_prototype_model(self, post):
+        post.return_value = fake_response({
+            "choices": [{"message": {"content": "NVIDIA test draft."}}],
+        })
+
+        result = generate_nvidia_nim_content("Write a test.", "test-nvidia-key")
+
+        self.assertEqual(result.text, "NVIDIA test draft.")
+        self.assertEqual(post.call_args.args[0], "https://integrate.api.nvidia.com/v1/chat/completions")
+        self.assertEqual(post.call_args.kwargs["json"]["model"], NVIDIA_NIM_MODEL)
+        self.assertEqual(NVIDIA_NIM_MODEL, "nvidia/nemotron-3.5-super-vl-120b-a12b")
 
     @patch("ai_provider_fallback.requests.post")
     def test_cloudflare_uses_gemma_4_model_and_account_scoped_endpoint(self, post):
