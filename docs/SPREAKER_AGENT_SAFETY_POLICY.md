@@ -2,6 +2,24 @@
 
 This policy governs every Podcasti agent that reads or changes a connected Spreaker account. It is a product safety baseline, not a guarantee that Spreaker will approve every podcast or action. Spreaker's terms and programme policies can change; operators must re-check the official pages before expanding capabilities.
 
+## Spreaker's Artificial Intelligence restriction — required gate
+
+The currently published Spreaker Terms include a broad Artificial Intelligence clause restricting the use of Spreaker IP & Data in connection with AI technologies. The published Terms page states it was last updated September 29, 2023; this policy must be re-checked before every material release.
+
+Until the account owner obtains explicit written authorization from Spreaker that covers the exact proposed use:
+
+- Do not send Spreaker-originated statistics, show or episode metadata, episode audio, listener information, source/device/geographic statistics, or any other Spreaker Data to an LLM or AI agent.
+- Do not place Spreaker Data into prompts, model context, memory, retrieval indexes, embeddings, evaluations, fine-tuning datasets, or AI-generated recommendations.
+- Do not let an AI agent summarize, transform, rewrite, classify, rank, or otherwise process Spreaker Data.
+- Do not use an AI-generated recommendation to modify Spreaker content.
+- A user's own OAuth connection or the existence of a public Spreaker API does not itself establish permission for AI processing under the Terms.
+
+A deterministic, non-AI reporting path may retrieve statistics through documented API endpoints and calculate totals, deltas, tables and charts in ordinary application code, without passing the source data or derived values to an AI service. Keep that path isolated from AI tools and model providers. If the permitted boundary is unclear, disable even this path and ask Spreaker.
+
+Before enabling any AI-assisted Spreaker feature, obtain written confirmation from Spreaker that specifically answers whether Podcasti may (a) access this owner's account through documented OAuth API v2, (b) send the owner's Spreaker-originated analytics and metadata to named third-party AI providers for private analysis, and (c) use AI-generated suggestions to propose or apply metadata changes. Store the permission evidence and the approved scope per workspace. A workspace owner checkbox is not a substitute for Spreaker's written authorization.
+
+Request clarification from Spreaker's support/legal contact before enabling these capabilities. Until then, the Spreaker Account Manager must remain in read-only / non-AI mode; the AI-based Growth Analyst must not consume Spreaker data.
+
 ## Approved connection and API path
 
 - Use only Spreaker's documented HTTPS API v2 at `https://api.spreaker.com/v2/`.
@@ -12,8 +30,8 @@ This policy governs every Podcasti agent that reads or changes a connected Sprea
 
 ## Allowed behaviour
 
-- Read the connected account, its verified show, show episodes and official statistics.
-- Prepare suggestions for show and episode metadata, including titles, descriptions, categories, tags and artwork.
+- Read the connected account, its verified show, show episodes and official statistics through documented API endpoints only. AI-based agents must not process this data unless written Spreaker authorization has been obtained and recorded for the workspace as described above.
+- Prepare suggestions for show and episode metadata, including titles, descriptions, categories, tags and artwork, only when the suggestion process does not expose Spreaker Data to an AI system or written Spreaker authorization explicitly permits that AI processing.
 - Create a draft only when that operation is enabled in the workspace configuration and the account owner approves the specific draft.
 - Apply show or episode metadata changes only when the operation is enabled and the account owner has approved the exact before/after change.
 - Keep an audit record of the workspace, show ID, operation, target ID, requesting agent, approval identity/time, result and a redacted before/after diff. Never record secrets or audio bytes in the audit event.
@@ -43,6 +61,8 @@ This policy governs every Podcasti agent that reads or changes a connected Sprea
 - If the agent cannot verify ownership, policy status, target show, required approval or API permission, it must stop and ask the owner.
 
 ## Official references
+
+- Spreaker Terms (including the Artificial Intelligence clause; published page says last updated September 29, 2023): https://www.spreaker.com/terms
 
 - Spreaker Terms: https://www.spreaker.com/terms
 - Spreaker API reference: https://developers.spreaker.com/api/
