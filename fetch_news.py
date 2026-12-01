@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from news_coverage import normalize_region, story_matches_region
+
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "output"
@@ -354,6 +356,9 @@ def main():
         config.get("max_story_age_hours", 24)
     )
 
+    coverage_region = normalize_region(config.get("news_coverage_region", "global"))
+    print(f"News coverage region: {coverage_region}", flush=True)
+
     skip_previous = config.get(
         "skip_previously_covered_stories",
         True,
@@ -400,6 +405,12 @@ def main():
                 if published > now + timedelta(hours=1):
                     continue
                 if skip_previous and already_covered(story, history):
+                    continue
+                if not story_matches_region(story, coverage_region):
+                    print(
+                        f"Skipping story outside {coverage_region} coverage: {story.get('title', '')}",
+                        flush=True,
+                    )
                     continue
                 candidates.append((story, published))
 

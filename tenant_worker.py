@@ -667,6 +667,7 @@ def build_workspace_process_env(
         "PODCAST_CATEGORY": podcast_category,
         "PODCAST_LANGUAGE": str(settings.get("language") or "en"),
         "PODCAST_COUNTRY": str(settings.get("country") or "KE"),
+        "PODCAST_COVERAGE_REGION": str(settings.get("news_coverage_region") or "global"),
         "SPREAKER_ACCESS_TOKEN": spreaker_token,
         "SPREAKER_SHOW_ID": show_id,
         "KOKORO_VOICE": workspace_kokoro_voice(settings, workspace_plan),
@@ -1071,6 +1072,7 @@ def run_pipeline(
 
     config = {
         "rss_feeds": feeds,
+        "news_coverage_region": str(settings.get("news_coverage_region") or "global"),
         "max_story_age_hours": 24,
         "minimum_narration_characters": minimum_narration_characters,
         "maximum_narration_characters": maximum_narration_characters,
