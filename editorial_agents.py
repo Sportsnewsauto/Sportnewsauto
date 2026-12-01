@@ -105,7 +105,10 @@ def _review_provider_is_available() -> bool:
         os.getenv("OPENROUTER_API_KEY") and provider_enabled_for_run("openrouter")
     )
     zai_ready = bool(os.getenv("ZAI_API_KEY") and provider_enabled_for_run("zai"))
-    local_ready = bool(local_model_runtime_enabled() and local_model_providers("repair"))
+    local_ready = bool(
+        local_model_runtime_enabled()
+        and any(provider_enabled_for_run(provider) for provider in local_model_providers("repair"))
+    )
     return any((gemini_ready, cloudflare_ready, nvidia_ready, openrouter_ready, zai_ready, local_ready))
 
 
