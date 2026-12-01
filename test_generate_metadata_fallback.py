@@ -9,6 +9,7 @@ from unittest.mock import patch
 from ai_provider_fallback import RUN_DISABLED_PROVIDERS
 from generate_metadata import (
     MetadataContentRejectedError,
+    TITLE_STYLE_GUIDANCE,
     generate_metadata,
     generate_validated_metadata_with_repair,
 )
@@ -42,6 +43,13 @@ class MetadataFallbackTests(unittest.TestCase):
         }
         values.update(overrides)
         return patch.dict(os.environ, values, clear=True)
+
+    def test_title_guidance_demands_distinctive_clickworthy_but_fact_grounded_headlines(self):
+        self.assertIn("high-click-through editorial headline", TITLE_STYLE_GUIDANCE)
+        self.assertIn("Do not merely repeat or lightly reword the source headline", TITLE_STYLE_GUIDANCE)
+        self.assertIn("Team: Topic One, Topic Two, and Topic Three", TITLE_STYLE_GUIDANCE)
+        self.assertIn("Never manufacture", TITLE_STYLE_GUIDANCE)
+        self.assertIn("under 100 characters", TITLE_STYLE_GUIDANCE)
 
     def test_gemini_repairs_rejected_metadata_before_disabling_provider(self):
         calls = []

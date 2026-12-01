@@ -35,6 +35,25 @@ AI_DISCLOSURE = "contains AI"
 MAX_ATTEMPTS = 6
 MAX_METADATA_CONTENT_REPAIR_ATTEMPTS = 2
 
+TITLE_STYLE_GUIDANCE = """
+Write an original, high-click-through editorial headline that makes a listener curious
+without misleading them. Lead with the strongest verified hook: a consequential
+decision, conflict, surprising development, human stake, or clear unanswered
+question. Use specific, active language and a distinctive angle drawn from this
+episode—not a generic topic label or a list of broad subjects.
+
+Do not merely repeat or lightly reword the source headline. Avoid bland formulas
+such as "Team: Topic One, Topic Two, and Topic Three", "Sports, Politics, and...",
+"A look at...", "A closer look at...", or "What you need to know". Do not add a
+colon subtitle just to list topics. Prefer a crisp, natural headline with a strong
+hook; use curiosity, tension, and vivid verbs where the facts support them.
+
+Keep every implication factual and supported by the narration. Never manufacture
+controversy, motives, consequences, quotes, urgency, or stakes. No bait-and-switch,
+empty hype, or exaggerated claims. Keep it under 100 characters, ideally around
+55–85 characters, and do not sacrifice clarity for keyword stuffing.
+"""
+
 
 class MetadataContentRejectedError(RuntimeError):
     """A structurally valid metadata response that violates Podcasti content policy."""
@@ -555,8 +574,7 @@ claims. Do not claim legal copyright clearance or that AI-generated work
 is automatically copyright-free.
 
 TITLE
-Write one compelling, accurate, search-friendly title under 100 characters.
-Match the podcast category and episode subject. Avoid misleading clickbait.
+{TITLE_STYLE_GUIDANCE}
 Do not name or refer to any external publication or source.
 
 DESCRIPTION
