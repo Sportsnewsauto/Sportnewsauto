@@ -3,9 +3,12 @@ import unittest
 
 from script_section_repair import (
     apply_sentence_repair_response,
+    apply_token_repair_response,
     build_section_repair_prompt,
     build_sentence_repair_prompt,
+    build_token_repair_prompt,
     find_sentence_repair_targets,
+    find_token_repair_targets,
     is_numbers_only_repair,
     number_only_repair_preserves_text,
     parse_sentence_repair_response,
@@ -187,6 +190,121 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
                 1,
             )
 
+
+    def test_token_targets_are_exact_spans_not_sentence_replacements(self):
+        draft = "The US team won 3-1 after a difficult match."
+        targets = find_token_repair_targets(
+            draft,
+            [
+                "an uppercase acronym or initialism was found",
+                "numeric digits were found instead of spoken number wording",
+            ],
+        )
+
+        self.assertEqual([target["original"] for target in targets], ["US", "3-1"])
+        self.assertEqual([target["kind"] for target in targets], ["acronym", "number"])
+        self.assertTrue(all("original" in target for target in targets))
+        self.assertTrue(all("The US team won 3-1 after a difficult match." != target["prompt_target"] for target in targets))
+        self.assertEqual(draft[int(targets[0]["start"]):int(targets[0]["end"])], "US")
+        self.assertEqual(draft[int(targets[1]["start"]):int(targets[1]["end"])], "3-1")
+
+    def test_token_repair_prompt_contains_only_targets_and_nearby_word_context(self):
+        draft = (
+            "The club confirmed the result. The US team won 3-1 after a difficult match. "
+            "The next fixture takes place tomorrow."
+        )
+        targets = find_token_repair_targets(
+            draft,
+            [
+                "an uppercase acronym or initialism was found",
+                "numeric digits were found instead of spoken number wording",
+            ],
+        )
+        prompt = build_token_repair_prompt(
+            targets=targets,
+            validation_problems=[
+                "an uppercase acronym or initialism was found",
+                "numeric digits were found instead of spoken number wording",
+            ],
+            previous_provider="Groq",
+        )
+
+        self.assertIn('"exact_token_to_replace": "US"', prompt)
+        self.assertIn('"exact_token_to_replace": "3-1"', prompt)
+        self.assertIn("Do not return the sentence, paragraph, section, or full script.", prompt)
+        self.assertNotIn("The club confirmed the result.", prompt)
+        self.assertNotIn("The next fixture takes place tomorrow.", prompt)
+
+    def test_token_repair_splices_only_flagged_tokens_and_preserves_every_other_character(self):
+        draft = "The US team won 3-1 after a difficult match."
+        targets = find_token_repair_targets(
+            draft,
+            [
+                "an uppercase acronym or initialism was found",
+                "numeric digits were found instead of spoken number wording",
+            ],
+        )
+        repaired = apply_token_repair_response(
+            draft,
+            targets,
+            '["United States", "three to one"]',
+        )
+
+        self.assertEqual(
+            repaired,
+            "The United States team won three to one after a difficult match.",
+        )
+
+    def test_token_repair_rejects_replacements_that_retain_the_reported_error(self):
+        draft = "The US team won 3-1."
+        number_targets = find_token_repair_targets(
+            draft,
+            ["numeric digits were found instead of spoken number wording"],
+        )
+        with self.assertRaisesRegex(ValueError, "spoken words"):
+            apply_token_repair_response(draft, number_targets, '["3-1"]')
+
+        acronym_targets = find_token_repair_targets(
+            draft,
+            ["an uppercase acronym or initialism was found"],
+        )
+        with self.assertRaisesRegex(ValueError, "not another acronym"):
+            apply_token_repair_response(draft, acronym_targets, '["USA"]')
+
+    def test_publication_token_is_masked_and_only_its_span_is_replaced(self):
+        draft = "A short reference to BBC appeared in the supplied notes."
+        targets = find_token_repair_targets(
+            draft,
+            ["one or more external publication or source-feed names were found"],
+            ["BBC"],
+        )
+        prompt = build_token_repair_prompt(
+            targets=targets,
+            validation_problems=[
+                "one or more external publication or source-feed names were found"
+            ],
+        )
+        self.assertNotIn("BBC", prompt)
+        self.assertIn("[masked publication name]", prompt)
+
+        repaired = apply_token_repair_response(
+            draft,
+            targets,
+            '["a news outlet"]',
+            ["BBC"],
+        )
+        self.assertEqual(
+            repaired,
+            "A short reference to a news outlet appeared in the supplied notes.",
+        )
+
+    def test_token_target_list_only_includes_error_types_reported_by_validator(self):
+        draft = "The US team won 3-1."
+        targets = find_token_repair_targets(
+            draft,
+            ["numeric digits were found instead of spoken number wording"],
+        )
+        self.assertEqual([target["original"] for target in targets], ["3-1"])
 
     def test_locally_neutralizes_source_as_reporting_subject(self):
         original = "The New York Post reported that she was arrested."
