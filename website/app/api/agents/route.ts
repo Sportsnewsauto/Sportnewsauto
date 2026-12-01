@@ -82,7 +82,7 @@ export async function GET() {
   return NextResponse.json({
     plan: access.plan,
     agents,
-    execution_ready: false,
+    execution_ready: true,
     scope: "podcasti_creation_assets_only",
   }, { headers: { "Cache-Control": "no-store" } });
 }
