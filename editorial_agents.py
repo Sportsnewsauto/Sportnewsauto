@@ -14,7 +14,14 @@ from typing import Any
 from podcast_description import ensure_podcast_name_reference
 from podcast_policy import find_publication_mentions, load_publication_terms
 from generate_metadata import validate_metadata_candidate
-from generate_script import generate_content_with_retry, save_final_files, validate_narration
+import generate_script as script_generation
+from generate_script import (
+    generate_content_with_retry,
+    generate_section,
+    save_final_files,
+    truncate_narration_to_sentence_boundary,
+    validate_narration,
+)
 from ai_provider_fallback import parse_gemini_api_keys, provider_enabled_for_run
 from local_model_fallback import local_model_providers, local_model_runtime_enabled
 
@@ -413,11 +420,80 @@ RETURN JSON ONLY
 
 def _save_narration(sections: list[str], story: dict[str, Any], progress: dict[str, Any]) -> None:
     config = _read_json(ROOT / "config.json", {})
-    minimum = int(config.get("minimum_narration_characters") or 13500)
-    save_final_files(story, sections, minimum)
-    progress["sections"] = sections
-    progress["completed_sections"] = len(sections)
-    progress["current_narration_characters"] = len("\n\n".join(sections).strip())
+    target = int(config.get("minimum_narration_characters") or 13500)
+    minimum = int(config.get("minimum_required_narration_characters") or target)
+    maximum = int(config.get("maximum_narration_characters") or 60000)
+    current_sections = list(sections)
+
+    script_generation.MINIMUM_TOTAL_CHARACTERS = minimum
+    script_generation.MAXIMUM_TOTAL_CHARACTERS = maximum
+
+    current_length = len("\n\n".join(current_sections).strip())
+    # Older saved checkpoints may have stopped exactly at fifty thousand.
+    # Generate a short, source-grounded closing addition before the final
+    # review can fail because a sentence repair removed a handful of characters.
+    if minimum >= 50000 and current_length < minimum:
+        for attempt in range(1, 4):
+            current_length = len("\n\n".join(current_sections).strip())
+            remaining_capacity = maximum - current_length - (2 if current_sections else 0)
+            if current_length >= minimum:
+                break
+            if remaining_capacity <= 0:
+                break
+            extra = generate_section(
+                client=None,
+                story=story,
+                section_number=len(current_sections) + 1,
+                previous_summary="\n".join(section[-1200:] for section in current_sections[-3:])[-3000:],
+                current_total=current_length,
+                is_conclusion=True,
+                publication_terms=load_publication_terms(story=story),
+                max_characters=min(4000, remaining_capacity),
+                target_total=target,
+            )
+            current_sections.append(extra)
+            progress["conclusion_completed"] = True
+            print(
+                f"Editorial length guard added a closing passage ({attempt}/3); "
+                f"narration is now {len(chr(10).join(current_sections)):,} characters.",
+                flush=True,
+            )
+
+    current_length = len("\n\n".join(current_sections).strip())
+    if maximum >= 50000 and current_length > maximum:
+        prefix = "\n\n".join(current_sections[:-1]).strip()
+        separator = 2 if prefix else 0
+        allowed_for_last_section = maximum - len(prefix) - separator
+        if allowed_for_last_section <= 0:
+            raise RuntimeError("The narration exceeds this workspace's maximum character limit.")
+        current_sections[-1] = truncate_narration_to_sentence_boundary(
+            current_sections[-1], allowed_for_last_section
+        )
+        current_length = len("\n\n".join(current_sections).strip())
+
+    if current_length < minimum:
+        raise RuntimeError(
+            f"Final narration has {current_length} characters after editorial review. "
+            f"This workspace requires at least {minimum}; the saved sections are preserved for retry."
+        )
+    if current_length > maximum:
+        raise RuntimeError(
+            f"Final narration has {current_length} characters. "
+            f"This workspace's maximum is {maximum}."
+        )
+
+    save_final_files(
+        story,
+        current_sections,
+        minimum,
+        maximum if maximum >= 50000 else None,
+    )
+    progress["sections"] = current_sections
+    progress["completed_sections"] = len(current_sections)
+    progress["current_narration_characters"] = current_length
+    progress["minimum_required_characters"] = minimum
+    progress["target_narration_characters"] = target
+    progress["maximum_narration_characters"] = maximum
     progress["conclusion_completed"] = bool(progress.get("conclusion_completed", True))
     _write_json(PROGRESS_FILE, progress)
 
