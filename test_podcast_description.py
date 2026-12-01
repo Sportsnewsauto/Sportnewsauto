@@ -41,6 +41,14 @@ class PodcastDescriptionTests(unittest.TestCase):
             "On The Daily Brief, we explore this episode's subject and why it matters.",
         )
 
+    def test_preserves_paragraph_breaks(self):
+        result = ensure_podcast_name_reference(
+            "On this podcast, we explain the decision.\\n\\nHere is more context.",
+            "The Daily Brief",
+        )
+        self.assertIn("On The Daily Brief, we explain the decision.", result)
+        self.assertIn("\\n\\nHere is more context.", result)
+
 
 if __name__ == "__main__":
     unittest.main()
