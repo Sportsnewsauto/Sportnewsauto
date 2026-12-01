@@ -87,8 +87,16 @@ def _agent_enabled(agent_key: str) -> bool:
 def _call_reviewer(prompt: str, attempt: int) -> str:
     # Review and repair use Gemini -> Cloudflare. Primary script generation
     # remains Groq -> OpenRouter -> Z.AI, with Gemini/Cloudflare as emergency fallback.
+    # Alternate the first-choice reviewer on each review round. A
+    # syntactically valid but rejected Gemini answer should give Cloudflare a
+    # chance on the next repair rather than repeatedly asking the same model.
+    excluded = {"gemini"} if attempt % 2 == 0 else set()
     response = generate_content_with_retry(
-        None, prompt, section_attempt=attempt, provider_role="repair"
+        None,
+        prompt,
+        section_attempt=attempt,
+        excluded_providers=excluded,
+        provider_role="repair",
     )
     value = getattr(response, "text", None)
     if not isinstance(value, str) or not value.strip():
@@ -343,7 +351,7 @@ def _review_script_with_agent(
             repair_prompt = _script_prompt(
                 agent_key, story, current, terms, issues + deterministic_issues, repair_only=True
             )
-            repair_result = _parse_json_object(_call_reviewer(repair_prompt, round_number))
+            repair_result = _parse_json_object(_call_reviewer(repair_prompt, round_number + 1))
             next_sections, applied = _apply_sentence_replacements(
                 current_sections, repair_result.get("replacements", [])
             )
