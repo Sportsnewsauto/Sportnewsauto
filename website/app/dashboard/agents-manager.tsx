@@ -78,9 +78,9 @@ const CATALOG: Array<{
     icon: "▧",
     name: "Thumbnail and Artwork Reviewer",
     stage: "Episode packaging",
-    description: "Checks relevance, readability, originality, misleading imagery, logos, possible third-party rights issues and duplicate or overlapping text.",
-    inputs: "Episode topic, title and generated thumbnail artwork",
-    outcome: "Artwork quality report and precise correction instructions",
+    description: "Proofreads the title before rendering, scans generated artwork for misspellings or stray lettering, checks that the full title is preserved, and repairs rejected images.",
+    inputs: "Episode narration, episode metadata title and generated thumbnail artwork",
+    outcome: "Proofread title, OCR-reviewed artwork and a repaired text-free cover if generated images keep failing review",
   },
   {
     agent_key: "final_quality_gate",
@@ -96,7 +96,7 @@ const CATALOG: Array<{
 function defaultSettings(): AgentSetting[] {
   return CATALOG.map((agent) => ({
     agent_key: agent.agent_key,
-    enabled: false,
+    enabled: agent.agent_key === "thumbnail_reviewer",
     run_frequency: "per_episode",
   }));
 }
@@ -182,7 +182,7 @@ export default function AgentsManager() {
         <strong>{executionReady ? "Editorial runner connected" : "Configuration stage"}</strong>
         <p>{executionReady
           ? "Editorial agents are connected to the episode-creation workflow."
-          : "This release saves account-specific agent preferences and editorial rules. The creation-stage runner and quality-gate integration are not connected yet, so enabling an agent here does not execute reviews. Once integrated, the agents will review and improve episode assets inside Podcasti; the existing publishing worker remains separate."}</p>
+          : "The Thumbnail Reviewer is integrated into cover generation: it proofreads title text, scans generated backgrounds for visible writing, and regenerates rejected images before using a safe text-free fallback. The remaining editorial roles still need their own pipeline integrations; the publishing worker remains separate."}</p>
       </div>
 
       <div className="agent-pipeline-note">
@@ -194,7 +194,7 @@ export default function AgentsManager() {
         {CATALOG.map((definition) => {
           const setting = agents.find((agent) => agent.agent_key === definition.agent_key) ?? {
             agent_key: definition.agent_key,
-            enabled: false,
+            enabled: definition.agent_key === "thumbnail_reviewer",
             run_frequency: "per_episode" as Frequency,
           };
           return (

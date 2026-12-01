@@ -78,6 +78,10 @@ class SupabaseTransientError(RuntimeError):
     """A retryable Supabase HTTP response, such as 429 or 5xx."""
 
 
+class ThumbnailReviewRetryError(RuntimeError):
+    """The thumbnail review exceeded one worker lease and must resume next cycle."""
+
+
 class SupabaseRest:
     RETRYABLE_METHODS = {"GET", "PATCH", "DELETE"}
     RETRYABLE_STATUSES = {408, 425, 429, 500, 502, 503, 504}
@@ -240,6 +244,70 @@ def connected_providers(db: SupabaseRest, owner_id: str) -> set[str]:
         for row in rows
         if row.get("status") == "connected"
     }
+
+
+def load_workspace_editorial_agents(
+    db: SupabaseRest,
+    owner_id: str,
+    workspace_plan: str,
+) -> dict[str, dict[str, Any]]:
+    """Load only this Admin/Lifetime workspace's creation-agent preferences."""
+    if workspace_plan not in {"admin", "lifetime"}:
+        return {}
+
+    # The thumbnail reviewer is on by default for eligible workspaces. A saved
+    # explicit false value still allows the owner to turn off its AI proofreader;
+    # baseline OCR/text-free-art safeguards remain active regardless.
+    defaults: dict[str, dict[str, Any]] = {
+        "thumbnail_reviewer": {"enabled": True, "run_frequency": "per_episode"}
+    }
+    try:
+        rows = db.select(
+            "workspace_agents",
+            select="agent_key,enabled,run_frequency",
+            owner_id=f"eq.{owner_id}",
+            limit="20",
+        )
+    except Exception as exc:
+        # A not-yet-applied migration must not break episode production.
+        # Keep the deterministic thumbnail safety gate active; the optional
+        # AI title proofreader can still run using the workspace's AI keys.
+        print(
+            f"[{owner_id}] Editorial agent preferences could not be loaded "
+            f"({type(exc).__name__}); using safe thumbnail-review defaults.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return defaults
+
+    settings = {
+        str(row.get("agent_key")): {
+            "enabled": row.get("enabled") is True,
+            "run_frequency": (
+                row.get("run_frequency")
+                if row.get("run_frequency") in {"manual", "per_episode"}
+                else "per_episode"
+            ),
+        }
+        for row in rows
+        if isinstance(row, dict) and row.get("agent_key")
+    }
+    if "thumbnail_reviewer" not in settings:
+        settings.update(defaults)
+    return settings
+
+
+def build_thumbnail_agent_process_env(base_env: dict[str, str]) -> dict[str, str]:
+    """Give the thumbnail reviewer its own AI keys, never hosting/platform access."""
+    allowed = {
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP",
+        "PYTHONPATH", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+        "GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_TEXT_MODEL",
+        "GROQ_API_KEY", "GROQ_TEXT_MODEL", "OPENROUTER_API_KEY", "ZAI_API_KEY",
+        "CLOUDFLARE_WORKERS_AI_API_TOKEN", "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
+        "PODCAST_CATEGORY", "PODCAST_LANGUAGE", "PODCASTI_THUMBNAIL_REVIEWER_ENABLED",
+    }
+    return {key: value for key, value in base_env.items() if key in allowed}
 
 
 def usable_spreaker_token(db: SupabaseRest, owner_id: str, raw: str) -> tuple[str, dict[str, Any]]:
@@ -635,6 +703,7 @@ def build_workspace_process_env(
     cloudflare_ai_account_id: str = "",
     zai_key: str = "",
     gemini_keys: list[str] | None = None,
+    editorial_agent_settings: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     """Build a subprocess environment using only this workspace's provider credentials."""
     env = dict(base_env)
@@ -677,6 +746,14 @@ def build_workspace_process_env(
         "PODCAST_LANGUAGE": str(settings.get("language") or "en"),
         "PODCAST_COUNTRY": str(settings.get("country") or "KE"),
         "PODCAST_COVERAGE_REGION": str(settings.get("news_coverage_region") or "global"),
+        "PODCASTI_THUMBNAIL_REVIEWER_ENABLED": (
+            "true" if (
+                isinstance(editorial_agent_settings, dict)
+                and isinstance(editorial_agent_settings.get("thumbnail_reviewer"), dict)
+                and editorial_agent_settings["thumbnail_reviewer"].get("enabled") is True
+                and editorial_agent_settings["thumbnail_reviewer"].get("run_frequency", "per_episode") == "per_episode"
+            ) else "false"
+        ),
         "SPREAKER_ACCESS_TOKEN": spreaker_token,
         "SPREAKER_SHOW_ID": show_id,
         "KOKORO_VOICE": workspace_kokoro_voice(settings, workspace_plan),
@@ -966,6 +1043,51 @@ def run_script_with_progress_checkpoint(
         raise subprocess.CalledProcessError(process.returncode, command)
 
 
+def queue_thumbnail_review_retry(
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    error: BaseException,
+) -> None:
+    """Requeue a long-running thumbnail review without failing the episode."""
+    retry_count = int(job_payload.get("thumbnail_review_retry_count") or 0) + 1
+    job_payload["thumbnail_review_retry_count"] = retry_count
+    job_payload["thumbnail_review_pending"] = True
+    checkpoint = job_payload.get("generation_checkpoint")
+    section_count = len(checkpoint.get("sections") or []) if isinstance(checkpoint, dict) else 0
+    message = (
+        "Thumbnail spelling/artwork review needs more time. The accepted script is saved; "
+        "the same episode will resume its review on the next worker cycle."
+    )
+    job_payload["thumbnail_review_activity"] = {
+        "phase": "retry_queued",
+        "attempt": retry_count,
+        "message": message,
+        "updated_at": iso_utc(now_utc()),
+    }
+    db.patch(
+        "publishing_jobs",
+        {"id": f"eq.{job_id}", "status": "eq.processing"},
+        {
+            "status": "queued",
+            "updated_at": iso_utc(now_utc()),
+            "last_error": (
+                f"Thumbnail review has not been approved yet; saved script with "
+                f"{section_count} section(s) will be kept. Retry {retry_count}: "
+                f"{type(error).__name__}: {error}"
+            )[:2000],
+            "payload": job_payload,
+            "worker_id": None,
+            "worker_claimed_at": None,
+        },
+    )
+    print(
+        f"Thumbnail review remains unresolved. Job {job_id} was returned to the queue "
+        f"with its {section_count} accepted section(s) preserved; retry {retry_count}.",
+        flush=True,
+    )
+
+
 def queue_generation_retry(
     db: SupabaseRest,
     job_id: str,
@@ -1068,6 +1190,7 @@ def run_pipeline(
         )
 
     workspace_plan = effective_workspace_plan(workspace, now_utc())
+    editorial_agent_settings = load_workspace_editorial_agents(db, owner_id, workspace_plan)
     spreaker_token, _ = usable_spreaker_token(db, owner_id, credentials["spreaker"])
     feeds = workspace_feeds_for_plan(workspace_feeds(db, owner_id), workspace_plan)
     if not feeds:
@@ -1114,6 +1237,7 @@ def run_pipeline(
             cloudflare_ai_account_id=cloudflare_ai_account_id,
             zai_key=zai_key,
             gemini_keys=gemini_keys,
+            editorial_agent_settings=editorial_agent_settings,
         )
 
         generation_checkpoint = job_payload.get("generation_checkpoint")
@@ -1282,13 +1406,25 @@ def run_pipeline(
                 )
                 continue
 
-            subprocess.run(
-                [sys.executable, filename],
-                cwd=workdir,
-                env=env,
-                check=True,
-                timeout=165 * 60,
+            script_env = (
+                build_thumbnail_agent_process_env(env)
+                if filename == "generate_thumbnail.py"
+                else env
             )
+            try:
+                subprocess.run(
+                    [sys.executable, filename],
+                    cwd=workdir,
+                    env=script_env,
+                    check=True,
+                    timeout=165 * 60,
+                )
+            except subprocess.TimeoutExpired as exc:
+                if filename == "generate_thumbnail.py":
+                    raise ThumbnailReviewRetryError(
+                        "Thumbnail reviewer did not reach approval within the worker execution window."
+                    ) from exc
+                raise
 
             if filename == "generate_metadata.py":
                 metadata_checkpoint_path = workdir / "output" / "episode" / "youtube_metadata.json"
@@ -1561,6 +1697,11 @@ def process_queued_jobs(db: SupabaseRest, worker_id: str):
 
             mark_job(db, job_id, "completed")
         except Exception as exc:
+            if isinstance(exc, ThumbnailReviewRetryError):
+                queue_thumbnail_review_retry(db, job_id, payload, exc)
+                # Preserve the same episode and allow a later worker lease to
+                # resume the reviewer. Do not create a failed episode record.
+                return
             print(f"Job {job_id} failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             # If Spreaker has confirmed an episode, never mark the job failed
             # or re-run generation. Re-queue the checkpoint for DB-only recovery.
