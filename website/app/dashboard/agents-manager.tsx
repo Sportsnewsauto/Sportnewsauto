@@ -33,9 +33,9 @@ const CATALOG: Array<{
     icon: "⌕",
     name: "Topic Researcher",
     stage: "Before script generation",
-    description: "Researches the selected topic using this account's configured research feeds and relevant primary sources. Builds an evidence brief with source links, dates and unresolved questions.",
-    inputs: "Configured research feeds, topic and podcast category",
-    outcome: "Original research brief with traceable evidence and source dates",
+    description: "Builds a source-grounded brief from the selected item in this account's configured feeds. Separates supported details from unknowns and records questions the script must not present as facts.",
+    inputs: "Selected feed item, date, summary and podcast category",
+    outcome: "Evidence brief, supported points, unknowns and research questions",
   },
   {
     agent_key: "evidence_checker",
@@ -181,7 +181,7 @@ export default function AgentsManager() {
       <div className="agent-rollout-note">
         <strong>{executionReady ? "Editorial runner connected" : "Configuration stage"}</strong>
         <p>{executionReady
-          ? "Editorial agents are connected to the episode-creation workflow."
+          ? "Enabled agents run at their configured pipeline stages. Reviewer rejections trigger targeted repairs and another review; unresolved provider outages return the job to the worker queue."
           : "The Thumbnail Reviewer is integrated into cover generation: it proofreads title text, scans generated backgrounds for visible writing, and regenerates rejected images before using a safe text-free fallback. The remaining editorial roles still need their own pipeline integrations; the publishing worker remains separate."}</p>
       </div>
 
