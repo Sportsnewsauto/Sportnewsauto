@@ -32,13 +32,28 @@ def build_image_prompt(title: str, category: str) -> str:
     title = " ".join(str(title).split())[:240]
     category = " ".join(str(category).split())[:80] or "General"
     return (
-        "Create premium, cinematic editorial podcast cover artwork in a square 1:1 composition. "
-        f"Episode subject: {title}. Category: {category}. Show the subject through one clear, "
-        "visually compelling symbolic scene with depth, professional studio lighting, refined "
-        "color grading, crisp detail and a strong focal point. Make it original, modern and "
-        "suitable for a professional podcast thumbnail, with calm negative space. No words, "
-        "letters, numbers, captions, typography, logos, brand marks, publication names, "
-        "watermarks, signatures, UI, borders, recognizable real people, or imitation of existing art."
+        "Create a wholly original, premium editorial illustration for a professional podcast cover. "
+        "Square 1:1 composition, cinematic lighting, realistic materials, crisp detail, elegant color "
+        "grading, one strong focal subject and a clear visual story. Treat the episode title and category "
+        "only as a factual topic brief; never render either one as lettering. "
+        f"Topic brief: {title}. Podcast category: {category}. "
+        "Create a new scene from scratch using generic visual symbols and an original arrangement of "
+        "objects, shapes, setting, perspective and lighting. The main subject must stay in the upper "
+        "60 percent of the image. Keep the entire lower 40 percent as an empty, clean, dark, smooth "
+        "background with no objects, faces, patterns, signs or markings; this area is reserved for a "
+        "separate title panel added after image generation. "
+        "STRICT VISUAL EXCLUSIONS: no text of any kind; no letters, numbers, words, glyphs, pseudo-writing, "
+        "captions, headlines, typography, lettering, signs, labels, screens, jerseys, banners, posters, "
+        "book covers, album covers, packaging, logos, emblems, team marks, trademarks, watermarks, "
+        "signatures, UI, borders, collages or embedded graphic layouts. "
+        "COPYRIGHT-SAFE ART DIRECTION: create an independent concept, not a recreation or close variation "
+        "of any existing image, photograph, illustration, poster, advertisement, film frame, game art, "
+        "comic, character, mascot, product design or distinctive composition. Do not imitate or reference "
+        "the style of any named or living artist, photographer, studio, creator or brand. Do not depict "
+        "recognizable celebrities, public figures, fictional characters or identifiable private people. "
+        "Use non-identifiable silhouettes only when a human figure is essential. Avoid recognizable "
+        "trademarks, uniforms, signature costumes and branded objects. No source image is supplied or "
+        "authorized. The result must be a fresh, standalone visual interpretation of the topic."
     )
 
 
@@ -119,24 +134,29 @@ def _wrap_title(draw: ImageDraw.ImageDraw, title: str, font, width: int) -> list
 
 def compose_cover(background: Image.Image, title: str, category: str) -> Image.Image:
     image = ImageOps.fit(background.convert("RGB"), (SIZE, SIZE), method=Image.Resampling.LANCZOS).convert("RGBA")
+
+    # Mask the full title-safe area with an opaque panel. This deliberately
+    # hides any accidental pseudo-lettering FLUX may create behind the title.
     shade = Image.new("RGBA", image.size, (0, 0, 0, 0))
     shade_draw = ImageDraw.Draw(shade)
-    for y in range(700, SIZE):
-        alpha = int(15 + 205 * ((y - 700) / (SIZE - 700)) ** 1.45)
+    for y in range(720, 880):
+        progress = (y - 720) / 160
+        alpha = int(255 * progress)
         shade_draw.line((0, y, SIZE, y), fill=(4, 9, 19, alpha))
+    shade_draw.rectangle((0, 880, SIZE, SIZE), fill=(4, 9, 19, 255))
     image = Image.alpha_composite(image, shade)
+
     draw = ImageDraw.Draw(image)
-    tag_font, title_font = _load_font(31, True), _load_font(76, True)
-    tag = (" ".join(category.split()) or "GENERAL").upper()[:28]
-    draw.rounded_rectangle((94, 92, 450, 158), radius=22, fill=(7, 14, 28, 205), outline=(255, 255, 255, 90), width=2)
-    draw.text((122, 106), tag, font=tag_font, fill="white")
+    title_font = _load_font(76, True)
+    # The title is the only text placed over the generated artwork. Category
+    # is used to guide the visual prompt, not rendered as a second label.
     lines = _wrap_title(draw, title, title_font, 1200)
-    y = 910 if len(lines) > 3 else 960
+    y = 925 if len(lines) > 3 else 965
     for line in lines:
         draw.text((96, y), line, font=title_font, fill="white", stroke_width=2, stroke_fill=(0, 0, 0, 150))
         box = draw.textbbox((96, y), line, font=title_font, stroke_width=2)
         y += max(86, box[3] - box[1] + 12)
-    draw.rounded_rectangle((96, 1320, 330, 1332), radius=6, fill=(255, 193, 111, 255))
+    draw.rounded_rectangle((96, 870, 330, 880), radius=5, fill=(255, 193, 111, 255))
     return image.convert("RGB")
 
 
