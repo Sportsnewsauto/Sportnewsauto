@@ -387,6 +387,7 @@ function WorkspaceProfile() {
   const [podcastName, setPodcastName] = useState("My Podcast");
   const [podcastDescription, setPodcastDescription] = useState("");
   const [category, setCategory] = useState("General");
+  const [coverageRegion, setCoverageRegion] = useState("global");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -397,7 +398,7 @@ function WorkspaceProfile() {
     async function load() {
       const [{ data: workspace, error: workspaceError }, { data: podcastSettings, error: settingsError }] = await Promise.all([
         supabase.from("workspaces").select("name,timezone").maybeSingle(),
-        supabase.from("workspace_settings").select("podcast_name,podcast_description,category").maybeSingle(),
+        supabase.from("workspace_settings").select("podcast_name,podcast_description,category,news_coverage_region").maybeSingle(),
       ]);
       if (!active) return;
       if (workspaceError) setError(workspaceError.message);
@@ -413,6 +414,8 @@ function WorkspaceProfile() {
           ? podcastSettings.podcast_description : "");
         setCategory(typeof podcastSettings.category === "string" && podcastSettings.category.trim()
           ? podcastSettings.category : "General");
+        setCoverageRegion(typeof podcastSettings.news_coverage_region === "string" && podcastSettings.news_coverage_region.trim()
+          ? podcastSettings.news_coverage_region : "global");
       }
       setLoading(false);
     }
@@ -442,6 +445,7 @@ function WorkspaceProfile() {
           podcast_name: podcastName.trim(),
           podcast_description: podcastDescription.trim(),
           category: category.trim() || "General",
+          news_coverage_region: coverageRegion,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "owner_id" },
@@ -458,11 +462,28 @@ function WorkspaceProfile() {
   }
 
   return <section className="dash-main">
-    <div className="dash-top"><div><p className="section-kicker">ACCOUNT</p><h1>Workspace Settings</h1><p>Set your workspace details and the podcast identity used by your AI scripts.</p></div></div>
+    <div className="dash-top"><div><p className="section-kicker">ACCOUNT</p><h1>Workspace Settings</h1><p>Set your workspace details, podcast identity and the geographic region covered by your episodes.</p></div></div>
     <form className="panel section-form" onSubmit={save}>
       <label>Workspace name<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} /></label>
       <label>Podcast name<input required maxLength={120} value={podcastName} onChange={e => setPodcastName(e.target.value)} /></label>
       <label>Podcast category<input required maxLength={80} placeholder="General, Sports, History, Finance…" value={category} onChange={e => setCategory(e.target.value)} /></label>
+      <label>News coverage region
+        <select value={coverageRegion} onChange={e => setCoverageRegion(e.target.value)}>
+          <option value="global">Global — no geographic restriction</option>
+          <option value="US">United States</option>
+          <option value="KE">Kenya</option>
+          <option value="GB">United Kingdom</option>
+          <option value="CA">Canada</option>
+          <option value="AU">Australia</option>
+          <option value="IN">India</option>
+          <option value="ZA">South Africa</option>
+          <option value="NG">Nigeria</option>
+          <option value="GH">Ghana</option>
+          <option value="NZ">New Zealand</option>
+          <option value="IE">Ireland</option>
+        </select>
+      </label>
+      <p className="microcopy">Podcast country and timezone are separate from editorial coverage. The worker checks story headlines and summaries against this region before selecting a story; ambiguous or clearly out-of-region stories are skipped.</p>
       <label>Podcast description<textarea maxLength={1000} rows={4} value={podcastDescription} onChange={e => setPodcastDescription(e.target.value)} /></label>
       <p className="microcopy">The podcast name, description and category are sent to the AI for this workspace only. New or unconfigured podcasts default to My Podcast and General.</p>
       <label>Timezone<input required value={timezone} onChange={e => setTimezone(e.target.value)} /></label>
