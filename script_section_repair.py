@@ -573,6 +573,8 @@ def parse_token_repair_response(
             raise ValueError("Only a publication attribution may be removed with an empty replacement.")
         if "[[TARGET]]" in replacement or "[masked publication name]" in replacement.casefold():
             raise ValueError("The AI returned an unrepaired target placeholder.")
+        if len(replacement) > 120 or len(replacement.split()) > 14 or re.search(r"[.!?]", replacement):
+            raise ValueError("The AI returned a phrase or sentence instead of a token replacement.")
         if kind == "number":
             if re.search(r"\d", replacement) or not re.search(r"[A-Za-z]", replacement):
                 raise ValueError("A numeric token replacement must use spoken words and contain no digits.")
