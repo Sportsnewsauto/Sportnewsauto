@@ -553,7 +553,9 @@ def _review_script_with_agent(
         current_sections = next_sections
         changed_total += applied
         feedback = validate_narration("\n\n".join(current_sections), terms) or issues
-        current_sections = _save_narration(current_sections, story, progress)
+        saved_sections = _save_narration(current_sections, story, progress)
+        if isinstance(saved_sections, list):
+            current_sections = saved_sections
         print(
             f"{agent_key}: repaired {applied} affected sentence(s); re-reviewing "
             f"the unchanged remainder ({round_number}/{MAX_REVIEW_ROUNDS}).",
@@ -586,7 +588,9 @@ def run_script_reviewers() -> None:
 
     for agent_key in active:
         sections = _review_script_with_agent(agent_key, story, sections, progress, terms)
-        sections = _save_narration(sections, story, progress)
+        saved_sections = _save_narration(sections, story, progress)
+        if isinstance(saved_sections, list):
+            sections = saved_sections
         _write_json(OUTPUT_DIR / f"{agent_key}_report.json", {
             "agent": agent_key,
             "status": "approved",
@@ -764,7 +768,9 @@ def run_final_quality_gate() -> None:
     sections = [str(section) for section in sections]
     terms = load_publication_terms(story=story)
     sections = _review_script_with_agent("final_quality_gate", story, sections, progress, terms)
-    sections = _save_narration(sections, story, progress)
+    saved_sections = _save_narration(sections, story, progress)
+    if isinstance(saved_sections, list):
+        sections = saved_sections
     metadata_problems = _validate_metadata(metadata, terms)
     if metadata_problems:
         raise RuntimeError(
