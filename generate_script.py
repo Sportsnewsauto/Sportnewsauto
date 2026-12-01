@@ -286,8 +286,8 @@ def generate_content_with_retry(
     )
     if configured_fallback_providers:
         print(
-            "Emergency script-generation fallback (used only after Groq, OpenRouter, "
-            "and Z.AI fail): " + " -> ".join(configured_fallback_providers),
+            "Emergency hosted script-generation fallback (used only after primary providers "
+            "and local models fail): " + " -> ".join(configured_fallback_providers),
             flush=True,
         )
     if tried_for_section:
@@ -429,7 +429,7 @@ def generate_content_with_retry(
                 message=f"Generating section {section_number or '?'} with OpenRouter.",
             )
             print(
-                "Trying OpenRouter's free Nemotron open-weight script-generation fallback.",
+                "Trying OpenRouter's dynamic free-model router for script generation.",
                 flush=True,
             )
             result = generate_openrouter_content(
