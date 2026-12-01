@@ -103,8 +103,8 @@ def metadata_correction_prompt(prompt, error, provider_name):
     reason = str(error).strip() or "The previous metadata response failed validation."
     return (
         prompt
-        + "\\n\\nMETADATA CORRECTION REQUIRED\\n"
-        + f"Your previous {provider_name} response was rejected: {reason}\\n"
+        + "\n\nMETADATA CORRECTION REQUIRED\n"
+        + f"Your previous {provider_name} response was rejected: {reason}\n"
         + "Generate a corrected title, description, and tags. Preserve the supplied "
         "episode facts and podcast identity. Follow every instruction in the original "
         "prompt, especially the prohibition on all external publication and source "
