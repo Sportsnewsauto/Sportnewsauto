@@ -30,6 +30,7 @@ import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ai_provider_fallback import parse_gemini_api_keys
+from local_model_fallback import local_model_runtime_enabled
 from news_story_policy import promotional_story_reason
 
 
@@ -73,6 +74,7 @@ SCRIPT_FILES = [
 SUPPORT_FILES = [
     "news_coverage.py",
     "editorial_agents.py",
+    "local_model_fallback.py",
 ]
 
 
@@ -309,6 +311,7 @@ def build_thumbnail_agent_process_env(base_env: dict[str, str]) -> dict[str, str
         "NVIDIA_NIM_API_KEY",
         "CLOUDFLARE_WORKERS_AI_API_TOKEN", "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
         "PODCAST_CATEGORY", "PODCAST_LANGUAGE", "PODCASTI_THUMBNAIL_REVIEWER_ENABLED",
+        "PODCASTI_LOCAL_AI_ENABLED", "PODCASTI_LOCAL_MODEL_CACHE",
     }
     return {key: value for key, value in base_env.items() if key in allowed}
 
@@ -745,6 +748,8 @@ def build_workspace_process_env(
         "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": cloudflare_account_for_run,
         "ZAI_API_KEY": zai_for_run,
         "NVIDIA_NIM_API_KEY": nvidia_nim_for_run,
+        "PODCASTI_LOCAL_AI_ENABLED": str(base_env.get("PODCASTI_LOCAL_AI_ENABLED") or "false"),
+        "PODCASTI_LOCAL_MODEL_CACHE": str(base_env.get("PODCASTI_LOCAL_MODEL_CACHE") or "/tmp/podcasti-local-models"),
         "GROQ_TEXT_MODEL": "openai/gpt-oss-120b",
         "GEMINI_TEXT_MODEL": "gemini-3.5-flash-lite",
         "PODCAST_NAME": podcast_name,
@@ -797,6 +802,7 @@ def build_editorial_agent_process_env(base_env: dict[str, str]) -> dict[str, str
         "GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_TEXT_MODEL",
         "CLOUDFLARE_WORKERS_AI_API_TOKEN", "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
         "NVIDIA_NIM_API_KEY", "OPENROUTER_API_KEY", "ZAI_API_KEY",
+        "PODCASTI_LOCAL_AI_ENABLED", "PODCASTI_LOCAL_MODEL_CACHE",
         "PODCAST_NAME", "PODCAST_DESCRIPTION", "PODCAST_CATEGORY",
         "PODCAST_LANGUAGE", "PODCAST_COUNTRY", "PODCAST_COVERAGE_REGION",
         "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON", "PODCASTI_JOB_SOURCE",
@@ -1330,11 +1336,12 @@ def run_pipeline(
         or ("cloudflare_ai" in verified and cloudflare_ai_token and cloudflare_ai_account_id)
         or ("zai" in verified and zai_key)
         or ("nvidia_nim" in verified and nvidia_nim_key)
+        or local_model_runtime_enabled()
     )
     if not has_verified_ai:
         raise RuntimeError(
             "Connect and verify at least one AI provider (Groq, Google Gemini, "
-            "OpenRouter, Cloudflare Workers AI, Z.AI, or NVIDIA NIM) in API Connections before enabling automation."
+            "OpenRouter, Cloudflare Workers AI, Z.AI, or NVIDIA NIM in API Connections, or install the local Qwen/Gemma runtime."
         )
 
     workspace_plan = effective_workspace_plan(workspace, now_utc())
