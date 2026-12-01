@@ -29,6 +29,7 @@ import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ai_provider_fallback import parse_gemini_api_keys
+from news_story_policy import promotional_story_reason
 
 
 ROOT = Path(__file__).resolve().parent
@@ -52,6 +53,7 @@ DEFAULT_CUSTOMER_KOKORO_VOICE = "af_bella"
 ADMIN_ONLY_KOKORO_VOICES = frozenset({"af_heart", "am_michael"})
 PUBLISHING_INTERVAL_OPTIONS = frozenset({2, 4, 6, 8})
 SCRIPT_FILES = [
+    "news_story_policy.py",
     "fetch_news.py",
     "podcast_policy.py",
     "script_section_repair.py",
@@ -1122,11 +1124,43 @@ def run_pipeline(
             )
             config["minimum_narration_characters"] = minimum_narration_characters
             story = restore_generation_checkpoint(workdir, generation_checkpoint)
-            print(
-                f"[{owner_id}] Resuming the same selected story from "
-                f"{len(generation_checkpoint.get('sections') or [])} saved section(s).",
-                flush=True,
-            )
+            promotion_reason = promotional_story_reason(story)
+            if promotion_reason:
+                accepted_count = len(generation_checkpoint.get("sections") or [])
+                print(
+                    f"[{owner_id}] Rejecting the saved story because it is promotional "
+                    f"({promotion_reason}); discarding {accepted_count} saved section(s) "
+                    "and fetching a different editorial story.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                # A checkpoint can pre-date the promotional-content filter. Do not
+                # resume narration from an ad/affiliate item after this deployment.
+                job_payload.pop("generation_checkpoint", None)
+                job_payload.pop("generation_in_progress", None)
+                job_payload.pop("generation_retry_count", None)
+                job_payload["generation_activity"] = {
+                    "phase": "selecting_story",
+                    "section_number": None,
+                    "attempt": None,
+                    "provider": None,
+                    "message": "A promotional source was rejected; selecting a new editorial story.",
+                    "updated_at": iso_utc(now_utc()),
+                }
+                db.patch(
+                    "publishing_jobs",
+                    {"id": f"eq.{job_id}", "status": "eq.processing"},
+                    {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+                )
+                shutil.rmtree(workdir / "output", ignore_errors=True)
+                generation_checkpoint = None
+                story = None
+            else:
+                print(
+                    f"[{owner_id}] Resuming the same selected story from "
+                    f"{len(generation_checkpoint.get('sections') or [])} saved section(s).",
+                    flush=True,
+                )
         else:
             story = None
 
