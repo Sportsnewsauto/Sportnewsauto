@@ -1187,7 +1187,7 @@ def truncate_narration_to_sentence_boundary(text, maximum_characters):
 
     candidate = source[:limit]
     sentence_ends = list(re.finditer(r"[.!?](?:[\"'’”)}\]]*)?(?=\s|$)", candidate))
-    if sentence_ends:
+            r"[.!?](?:[\"'’”)}\]]*)?(?=\s|$)",
         result = candidate[:sentence_ends[-1].end()].rstrip()
         if result:
             return result
