@@ -145,7 +145,7 @@ class SectionProviderRotationTests(unittest.TestCase):
         ), patch.object(
             generate_script.requests,
             "post",
-            side_effect=RuntimeError("Groq unavailable"),
+            side_effect=RuntimeError("HTTP 429 quota exceeded"),
         ) as groq_post, patch.object(
             generate_script,
             "generate_gemini_content",
@@ -194,7 +194,7 @@ class SectionProviderRotationTests(unittest.TestCase):
         ), patch.object(
             generate_script.requests,
             "post",
-            side_effect=RuntimeError("Groq unavailable"),
+            side_effect=RuntimeError("HTTP 429 quota exceeded"),
         ) as groq_post, patch.object(
             generate_script,
             "generate_gemini_content",
