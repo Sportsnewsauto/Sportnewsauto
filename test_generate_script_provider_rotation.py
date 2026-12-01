@@ -46,7 +46,10 @@ class SectionProviderRotationTests(unittest.TestCase):
         observed_exclusions = []
 
         def fake_generate(_client, _prompt, **kwargs):
-            observed_exclusions.append(set(kwargs["excluded_providers"]))
+            observed_exclusions.append((
+                set(kwargs["excluded_providers"]),
+                kwargs["provider_role"],
+            ))
             return next(responses)
 
         with patch.object(
@@ -73,35 +76,152 @@ class SectionProviderRotationTests(unittest.TestCase):
 
         self.assertEqual(repaired, "Federal investigators said she was arrested.")
         self.assertEqual(next_section, "The search ended at sunrise.")
-        self.assertEqual(observed_exclusions, [set(), {"groq"}, set()])
+        self.assertEqual(observed_exclusions, [
+            (set(), "generation"),
+            ({"groq"}, "repair"),
+            (set(), "generation"),
+        ])
         self.assertEqual(RUN_DISABLED_PROVIDERS, set())
 
-    def test_section_exclusion_skips_groq_but_keeps_gemini_available(self):
+    def test_script_generation_uses_only_groq_openrouter_and_zai(self):
         with patch.dict(
             os.environ,
             {
                 "GROQ_API_KEY": "test-groq-key",
                 "GEMINI_API_KEY": "test-gemini-key",
+                "OPENROUTER_API_KEY": "test-openrouter-key",
+                "CLOUDFLARE_WORKERS_AI_API_TOKEN": "test-cloudflare-token",
+                "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "0123456789abcdef0123456789abcdef",
+                "ZAI_API_KEY": "test-zai-key",
             },
             clear=True,
         ), patch.object(
+            generate_script.requests,
+            "post",
+            side_effect=RuntimeError("HTTP 429 quota exceeded"),
+        ) as groq_post, patch.object(
             generate_script,
             "generate_gemini_content",
-            return_value=SimpleNamespace(text="Gemini response", key_number=1),
         ) as gemini, patch.object(
             generate_script,
+            "generate_openrouter_content",
+            side_effect=RuntimeError("OpenRouter unavailable"),
+        ) as openrouter, patch.object(
+            generate_script,
+            "generate_cloudflare_workers_ai_content",
+        ) as cloudflare, patch.object(
+            generate_script,
+            "generate_zai_content",
+            return_value=SimpleNamespace(text="A valid section draft."),
+        ) as zai, patch.object(
+            generate_script,
             "write_generation_activity",
-        ), patch.object(generate_script.requests, "post") as groq_post:
+        ):
             result = generate_script.generate_content_with_retry(
                 None,
                 "Write a test section.",
-                excluded_providers={"groq"},
+                provider_role="generation",
+            )
+
+        self.assertEqual(result.provider, "zai")
+        groq_post.assert_called_once()
+        openrouter.assert_called_once()
+        zai.assert_called_once()
+        gemini.assert_not_called()
+        cloudflare.assert_not_called()
+
+    def test_sentence_repair_uses_gemini_before_cloudflare_only(self):
+        with patch.dict(
+            os.environ,
+            {
+                "GROQ_API_KEY": "test-groq-key",
+                "GEMINI_API_KEYS": '["test-gemini-primary","test-gemini-backup"]',
+                "OPENROUTER_API_KEY": "test-openrouter-key",
+                "CLOUDFLARE_WORKERS_AI_API_TOKEN": "test-cloudflare-token",
+                "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "0123456789abcdef0123456789abcdef",
+                "ZAI_API_KEY": "test-zai-key",
+            },
+            clear=True,
+        ), patch.object(
+            generate_script.requests,
+            "post",
+        ) as groq_post, patch.object(
+            generate_script,
+            "generate_gemini_content",
+            return_value=SimpleNamespace(text='["The corrected sentence."]', key_number=1),
+        ) as gemini, patch.object(
+            generate_script,
+            "generate_openrouter_content",
+        ) as openrouter, patch.object(
+            generate_script,
+            "generate_cloudflare_workers_ai_content",
+        ) as cloudflare, patch.object(
+            generate_script,
+            "generate_zai_content",
+        ) as zai, patch.object(
+            generate_script,
+            "write_generation_activity",
+        ):
+            result = generate_script.generate_content_with_retry(
+                None,
+                "Repair only the supplied sentence.",
+                provider_role="repair",
             )
 
         self.assertEqual(result.provider, "gemini")
         gemini.assert_called_once()
         groq_post.assert_not_called()
-        self.assertTrue(generate_script.provider_enabled_for_run("groq"))
+        openrouter.assert_not_called()
+        cloudflare.assert_not_called()
+        zai.assert_not_called()
+
+    def test_cloudflare_is_the_repair_fallback_after_gemini_fails(self):
+        with patch.dict(
+            os.environ,
+            {
+                "GROQ_API_KEY": "test-groq-key",
+                "GEMINI_API_KEY": "test-gemini-key",
+                "OPENROUTER_API_KEY": "test-openrouter-key",
+                "CLOUDFLARE_WORKERS_AI_API_TOKEN": "test-cloudflare-token",
+                "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "0123456789abcdef0123456789abcdef",
+                "ZAI_API_KEY": "test-zai-key",
+            },
+            clear=True,
+        ), patch.object(
+            generate_script.requests,
+            "post",
+        ) as groq_post, patch.object(
+            generate_script,
+            "generate_gemini_content",
+            side_effect=RuntimeError("Gemini temporarily unavailable"),
+        ) as gemini, patch.object(
+            generate_script,
+            "generate_openrouter_content",
+        ) as openrouter, patch.object(
+            generate_script,
+            "generate_cloudflare_workers_ai_content",
+            return_value=SimpleNamespace(text='["The corrected sentence."]'),
+        ) as cloudflare, patch.object(
+            generate_script,
+            "generate_zai_content",
+        ) as zai, patch.object(
+            generate_script,
+            "write_generation_activity",
+        ):
+            result = generate_script.generate_content_with_retry(
+                None,
+                "Repair only the supplied sentence.",
+                provider_role="repair",
+            )
+
+        self.assertEqual(result.provider, "cloudflare_ai")
+        gemini.assert_called_once()
+        cloudflare.assert_called_once()
+        groq_post.assert_not_called()
+        openrouter.assert_not_called()
+        zai.assert_not_called()
+
+
 
 
 if __name__ == "__main__":
