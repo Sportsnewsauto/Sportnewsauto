@@ -20,7 +20,7 @@ Agents must not access hosting-platform credentials, show or episode records, pu
 3. **Originality and Copyright-Risk Reviewer** — identifies close wording, copied passages, overly long quotations, source-structure imitation, unlicensed images/audio/logos and other possible rights issues. Suggests an original rewrite or replacement asset. A clean check is not a legal clearance or a guarantee against infringement.
 4. **Script Editor** — improves structure, clarity, pacing, transitions, repetition and spoken flow. It preserves accepted text and repairs only the passages that failed review instead of needlessly regenerating whole sections.
 5. **Title and Metadata Editor** — checks that title, description, keywords and category truthfully represent the final episode. It avoids clickbait, unsupported promises, keyword stuffing, generic filler and details not supported by the script.
-6. **Thumbnail and Artwork Reviewer** — checks the thumbnail for relevance, legibility, misleading depiction, copied imagery, unlicensed logos, duplicate text and overlapping title overlays. Flags an issue with precise correction instructions.
+6. **Thumbnail and Artwork Reviewer** — proofreads the exact title before rendering, scans generated backgrounds with OCR for visible lettering/pseudo-writing, verifies the title is rendered directly from the corrected metadata string, and regenerates rejected backgrounds. After three rejected generated backgrounds it switches to deterministic local artwork with no generated text, so a review rejection does not fail the episode.
 7. **Final Episode Quality Gate** — checks the script, evidence notes, metadata and thumbnail as one package. It returns PASS or BLOCKED with the exact issues and required fixes. A blocked episode must not proceed to narration until required repairs pass.
 
 ## Required editorial rules
@@ -47,4 +47,4 @@ Agents must not access hosting-platform credentials, show or episode records, pu
 
 ## Implementation status
 
-The dashboard currently stores per-workspace agent settings and enforces Admin/permanent Lifetime access. The agent execution runner and creation-pipeline quality-gate integration are separate work; toggling an agent does not run it until that integration is deployed.
+The dashboard stores per-workspace agent settings and enforces Admin/permanent Lifetime access. The Thumbnail Reviewer is integrated in the thumbnail-generation step: its title proofreader uses this workspace's verified AI credentials, its OCR check rejects generated backgrounds containing visible writing, and rejection triggers regeneration followed by a deterministic text-free fallback after three rejected candidates. The thumbnail subprocess receives workspace AI credentials but not Spreaker tokens, show IDs, Supabase credentials or encryption keys. The other six editorial roles still require their own creation-stage integrations; toggling them does not yet execute them.
