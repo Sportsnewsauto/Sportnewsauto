@@ -19,6 +19,7 @@ on:
       - "test_podcast_description.py"
       - "generate_thumbnail.py"
       - "test_generate_thumbnail.py"
+      - "test_worker_editorial_agent_settings.py"
       - "test_upload_spreaker_thumbnail.py"
       - "ai_provider_fallback.py"
       - "test_ai_provider_fallback.py"
@@ -81,9 +82,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install OCR engine
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - name: Install worker test dependencies
-        run: python -m pip install requests cryptography Pillow
+        run: python -m pip install requests cryptography Pillow pytesseract
       - name: Compile worker and upload scripts
         run: python -m py_compile tenant_worker.py podcast_description.py fetch_news.py news_story_policy.py news_coverage.py upload_spreaker.py generate_thumbnail.py generate_script.py script_section_repair.py generate_metadata.py clean_script.py podcast_policy.py ai_provider_fallback.py record_covered_story.py
       - name: Test customer credential isolation and subscription entitlements
-        run: python -m unittest -v test_tenant_credentials.py test_podcast_description.py test_generate_thumbnail.py test_upload_spreaker_thumbnail.py test_worker_published_episode_recovery.py test_worker_stale_processing_recovery.py test_worker_generation_checkpoint.py test_script_section_repair.py test_worker_subscription_limits.py test_news_coverage.py test_news_story_policy.py test_generate_metadata_fallback.py test_record_covered_story.py test_podcast_policy.py test_ai_provider_fallback.py test_generate_script_provider_rotation.py
+        run: python -m unittest -v test_tenant_credentials.py test_podcast_description.py test_generate_thumbnail.py test_worker_editorial_agent_settings.py test_upload_spreaker_thumbnail.py test_worker_published_episode_recovery.py test_worker_stale_processing_recovery.py test_worker_generation_checkpoint.py test_script_section_repair.py test_worker_subscription_limits.py test_news_coverage.py test_news_story_policy.py test_generate_metadata_fallback.py test_record_covered_story.py test_podcast_policy.py test_ai_provider_fallback.py test_generate_script_provider_rotation.py
