@@ -110,6 +110,18 @@ class LocalModelFallbackTests(unittest.TestCase):
                 self.assertEqual(len(cached_models), 1)
                 self.assertEqual(cached_models[0].name, local._model_path("local_gemma4_e4b").name)
 
+    def test_unknown_available_memory_skips_model_safely(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict(os.environ, {
+                "PODCASTI_LOCAL_AI_ENABLED": "true",
+                "PODCASTI_LOCAL_MODEL_CACHE": temporary,
+            }), patch.object(local, "local_model_runtime_enabled", return_value=True), \
+                 patch.object(local, "available_memory_mb", return_value=0), \
+                 patch.object(local, "_download_model") as download:
+                with self.assertRaisesRegex(RuntimeError, "only 0 MB available"):
+                    local.generate_local_model_content("Write.", "local_qwen3_4b")
+                download.assert_not_called()
+
     def test_low_memory_runner_skips_large_model_before_downloading(self):
         with tempfile.TemporaryDirectory() as temporary:
             with patch.dict(os.environ, {
