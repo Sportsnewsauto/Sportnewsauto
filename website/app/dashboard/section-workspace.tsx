@@ -24,7 +24,7 @@ type WorkspaceSettings = {
 };
 
 const defaultSettings: WorkspaceSettings = {
-  podcast_name: "My Podcast",
+  podcast_name: "",
   podcast_description: "",
   category: "General",
   language: "en",
