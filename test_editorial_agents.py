@@ -87,12 +87,12 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             narration_path = root / "narration.txt"
             original = {
                 "title": "Original episode title",
-                "description": "contains AI\\n\\nOn Sports News Podcast, original description.",
+                "description": "contains AI\n\nOn Sports News Podcast, original description.",
                 "tags": [f"tag {number}" for number in range(1, 13)],
             }
             revised = {
                 "title": "Revised episode title",
-                "description": "contains AI\\n\\nOn Sports News Podcast, improved description.",
+                "description": "contains AI\n\nOn Sports News Podcast, improved description.",
                 "tags": [f"revised tag {number}" for number in range(1, 13)],
             }
             story_path.write_text(json.dumps({
