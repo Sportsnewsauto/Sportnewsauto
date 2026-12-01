@@ -418,7 +418,7 @@ RETURN JSON ONLY
 """
 
 
-def _save_narration(sections: list[str], story: dict[str, Any], progress: dict[str, Any]) -> None:
+def _save_narration(sections: list[str], story: dict[str, Any], progress: dict[str, Any]) -> list[str]:
     config = _read_json(ROOT / "config.json", {})
     target = int(config.get("minimum_narration_characters") or 13500)
     minimum = int(config.get("minimum_required_narration_characters") or target)
@@ -496,6 +496,7 @@ def _save_narration(sections: list[str], story: dict[str, Any], progress: dict[s
     progress["maximum_narration_characters"] = maximum
     progress["conclusion_completed"] = bool(progress.get("conclusion_completed", True))
     _write_json(PROGRESS_FILE, progress)
+    return current_sections
 
 
 def _review_script_with_agent(
@@ -552,7 +553,7 @@ def _review_script_with_agent(
         current_sections = next_sections
         changed_total += applied
         feedback = validate_narration("\n\n".join(current_sections), terms) or issues
-        _save_narration(current_sections, story, progress)
+        current_sections = _save_narration(current_sections, story, progress)
         print(
             f"{agent_key}: repaired {applied} affected sentence(s); re-reviewing "
             f"the unchanged remainder ({round_number}/{MAX_REVIEW_ROUNDS}).",
@@ -585,7 +586,7 @@ def run_script_reviewers() -> None:
 
     for agent_key in active:
         sections = _review_script_with_agent(agent_key, story, sections, progress, terms)
-        _save_narration(sections, story, progress)
+        sections = _save_narration(sections, story, progress)
         _write_json(OUTPUT_DIR / f"{agent_key}_report.json", {
             "agent": agent_key,
             "status": "approved",
@@ -763,7 +764,7 @@ def run_final_quality_gate() -> None:
     sections = [str(section) for section in sections]
     terms = load_publication_terms(story=story)
     sections = _review_script_with_agent("final_quality_gate", story, sections, progress, terms)
-    _save_narration(sections, story, progress)
+    sections = _save_narration(sections, story, progress)
     metadata_problems = _validate_metadata(metadata, terms)
     if metadata_problems:
         raise RuntimeError(
