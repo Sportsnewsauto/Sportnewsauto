@@ -826,6 +826,10 @@ def run_editorial_agent_stage(
         print(f"[{stage}] Editorial agent stage already approved; restoring its saved result.", flush=True)
         return
 
+    if stage == "metadata" and isinstance(job_payload.get("editorial_metadata"), dict):
+        metadata = job_payload["editorial_metadata"]
+        metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+
     story_path = workdir / "output" / "selected_story.json"
     if stage == "research" and not isinstance(job_payload.get("generation_checkpoint"), dict):
         if not story_path.exists():
@@ -851,9 +855,20 @@ def run_editorial_agent_stage(
             timeout=165 * 60,
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        # A reviewer may have already applied safe sentence repairs before its
-        # lease expires or the next review round fails. Save those accepted
-        # changes before the temporary workspace is deleted.
+        # Persist accepted editorial changes before the temporary workspace is
+        # deleted, so the same job can resume rather than restarting the review.
+        if stage == "metadata" and metadata_path.exists():
+            try:
+                candidate = json.loads(metadata_path.read_text(encoding="utf-8"))
+                if isinstance(candidate, dict):
+                    job_payload["editorial_metadata"] = candidate
+                    db.patch(
+                        "publishing_jobs",
+                        {"id": f"eq.{job_id}", "status": "eq.processing"},
+                        {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+                    )
+            except (OSError, json.JSONDecodeError):
+                pass
         if stage in {"script", "final"}:
             current_story = {}
             if story_path.exists():
