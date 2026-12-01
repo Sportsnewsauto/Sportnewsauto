@@ -129,8 +129,8 @@ def _call_reviewer(prompt: str, attempt: int) -> str:
 
 
 def _parse_json_object(raw: str) -> dict[str, Any]:
-    value = re.sub(r"\\A\\s*\\x60{3}(?:json)?\\s*", "", str(raw or ""), flags=re.IGNORECASE)
-    value = re.sub(r"\\s*\\x60{3}\\s*\\Z", "", value)
+    value = re.sub(r"\A\s*\x60{3}(?:json)?\\s*", "", str(raw or ""), flags=re.IGNORECASE)
+    value = re.sub(r"\s*\x60{3}\\s*\Z", "", value)
     start, end = value.find("{"), value.rfind("}")
     if start < 0 or end <= start:
         raise ValueError("Editorial reviewer did not return a JSON object.")
@@ -219,6 +219,8 @@ RETURN JSON ONLY
 """
     current_prompt = prompt
     last_error: Exception | None = None
+    research_values: dict[str, list[str]] | None = None
+    brief = ""
 
     for attempt in range(1, MAX_REVIEW_ROUNDS + 1):
         try:
@@ -266,17 +268,10 @@ facts, and do not include an external publication name.
 """
             continue
 
-    else:
-        research_values = {}
-
-    if last_error is not None and "research_values" not in locals():
+    if research_values is None:
+        detail = f"{type(last_error).__name__}: {last_error}" if last_error else "no valid response"
         raise RuntimeError(
-            f"Topic Researcher could not produce a valid brief after {MAX_REVIEW_ROUNDS} "
-            f"rounds: {type(last_error).__name__}: {last_error}"
-        ) from last_error
-    if "research_values" not in locals():
-        raise RuntimeError(
-            f"Topic Researcher could not produce a valid brief: {last_error}"
+            f"Topic Researcher could not produce a valid brief after {attempt} attempt(s): {detail}"
         ) from last_error
 
     story["editorial_research_brief"] = brief[:12000]
