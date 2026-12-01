@@ -55,6 +55,7 @@ on:
       - "test_generate_metadata_fallback.py"
       - "generate_thumbnail.py"
       - "test_generate_thumbnail.py"
+      - "test_worker_editorial_agent_settings.py"
       - "test_upload_spreaker_thumbnail.py"
       - "ai_provider_fallback.py"
       - "test_ai_provider_fallback.py"
