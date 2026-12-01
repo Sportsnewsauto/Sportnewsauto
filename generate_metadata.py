@@ -393,7 +393,7 @@ Podcast name: {os.getenv("PODCAST_NAME", "Podcasti")}
 Podcast description: {os.getenv("PODCAST_DESCRIPTION", "")}
 Category: {os.getenv("PODCAST_CATEGORY", "General")}
 Language: {os.getenv("PODCAST_LANGUAGE", "en")}
-Country or regional focus, when relevant: {os.getenv("PODCAST_COUNTRY", "")}
+News coverage region, when relevant: {os.getenv("PODCAST_COVERAGE_REGION", "global")}
 
 EPISODE TOPIC
 {story.get("title", "Podcast episode")}
