@@ -305,13 +305,13 @@ def generate_content_with_retry(
                 time.sleep(delay)
 
     if provider_role == "repair" and gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
-        print(f"Trying Gemini with {len(gemini_keys)} saved key(s).", flush=True)
+        print(f"Trying Gemini sentence repair with {len(gemini_keys)} saved key(s).", flush=True)
         write_generation_activity(
             "provider_request",
             section_number=section_number,
             attempt=section_attempt,
             provider="Google Gemini",
-            message=f"Generating section {section_number or '?'} with Google Gemini.",
+            message=f"Repairing failed sentence(s) in section {section_number or '?'} with Google Gemini.",
         )
         try:
             response = generate_gemini_content(
@@ -323,7 +323,7 @@ def generate_content_with_retry(
                 max_attempts_per_key=1,
             )
             print(
-                f"Gemini generation succeeded using backup key slot {response.key_number}.",
+                f"Gemini sentence repair succeeded using saved key slot {response.key_number}.",
                 flush=True,
             )
             write_generation_activity(
@@ -331,7 +331,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Google Gemini",
-                message=f"Google Gemini returned a draft for section {section_number or '?'}; validating it.",
+                message=f"Google Gemini returned a sentence repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=response.text, provider="gemini")
         except Exception as exc:
@@ -340,7 +340,7 @@ def generate_content_with_retry(
             disable_provider_for_run("gemini")
             print(
                 f"Gemini unavailable after trying its saved key(s) ({type(exc).__name__}); "
-                "moving to the next script-generation provider.",
+                "moving to Cloudflare Workers AI for sentence repair.",
                 flush=True,
             )
 
@@ -377,7 +377,7 @@ def generate_content_with_retry(
             last_provider_name = "OpenRouter"
             print(
                 f"OpenRouter unavailable ({type(exc).__name__}); "
-                "no additional sentence-repair provider is configured.",
+                "moving to Z.AI if configured.",
                 flush=True,
             )
 
@@ -388,9 +388,9 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Cloudflare Workers AI",
-                message=f"Generating section {section_number or '?'} with Cloudflare Workers AI.",
+                message=f"Repairing failed sentence(s) in section {section_number or '?'} with Cloudflare Workers AI.",
             )
-            print("Trying Cloudflare Workers AI Gemma 4 26B A4B sentence-repair fallback.", flush=True)
+            print("Trying Cloudflare Workers AI Gemma 4 26B A4B sentence repair.", flush=True)
             result = generate_cloudflare_workers_ai_content(
                 prompt,
                 cloudflare_token,
@@ -403,7 +403,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Cloudflare Workers AI",
-                message=f"Cloudflare Workers AI returned a draft for section {section_number or '?'}; validating it.",
+                message=f"Cloudflare Workers AI returned a sentence repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="cloudflare_ai")
         except Exception as exc:
