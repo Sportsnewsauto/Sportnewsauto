@@ -308,8 +308,12 @@ Set approved to true only when the returned corrected_title has no remaining cle
 """.strip()
 
 
-def _call_title_proofreader(prompt: str) -> tuple[str, str]:
-    """Use this workspace's text credentials with repair-oriented provider fallback."""
+def _call_title_proofreader(
+    prompt: str,
+    excluded_providers: set[str] | None = None,
+) -> tuple[str, str]:
+    """Use this workspace's text credentials, skipping providers that rejected the last revision."""
+    excluded = excluded_providers or set()
     gemini_keys = []
     for raw in (os.getenv("GEMINI_API_KEYS", ""), os.getenv("GEMINI_API_KEY", "")):
         if not raw:
@@ -328,7 +332,7 @@ def _call_title_proofreader(prompt: str) -> tuple[str, str]:
 
     model = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite")
     errors: list[str] = []
-    if gemini_keys:
+    if gemini_keys and "gemini" not in excluded:
         try:
             from ai_provider_fallback import generate_gemini_content
             result = generate_gemini_content(
@@ -342,7 +346,7 @@ def _call_title_proofreader(prompt: str) -> tuple[str, str]:
 
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN", "")
     cloudflare_account = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID", "")
-    if cloudflare_token and cloudflare_account:
+    if cloudflare_token and cloudflare_account and "cloudflare_workers_ai" not in excluded:
         try:
             from ai_provider_fallback import generate_cloudflare_workers_ai_content
             result = generate_cloudflare_workers_ai_content(
@@ -354,7 +358,7 @@ def _call_title_proofreader(prompt: str) -> tuple[str, str]:
             errors.append(f"Cloudflare {type(exc).__name__}")
 
     openrouter_key = os.getenv("OPENROUTER_API_KEY", "")
-    if openrouter_key:
+    if openrouter_key and "openrouter" not in excluded:
         try:
             from ai_provider_fallback import generate_openrouter_content
             result = generate_openrouter_content(
@@ -365,7 +369,7 @@ def _call_title_proofreader(prompt: str) -> tuple[str, str]:
             errors.append(f"OpenRouter {type(exc).__name__}")
 
     zai_key = os.getenv("ZAI_API_KEY", "")
-    if zai_key:
+    if zai_key and "zai" not in excluded:
         try:
             from ai_provider_fallback import generate_zai_content
             result = generate_zai_content(
@@ -376,7 +380,7 @@ def _call_title_proofreader(prompt: str) -> tuple[str, str]:
             errors.append(f"Z.AI {type(exc).__name__}")
 
     groq_key = os.getenv("GROQ_API_KEY", "")
-    if groq_key:
+    if groq_key and "groq" not in excluded:
         try:
             response = requests.post(
                 "https://api.groq.com/openai/v1/chat/completions",
@@ -398,11 +402,14 @@ def _call_title_proofreader(prompt: str) -> tuple[str, str]:
         except Exception as exc:
             errors.append(f"Groq {type(exc).__name__}")
 
-    raise RuntimeError("No text proofreading provider returned a response: " + ", ".join(errors or ["no verified provider key"]))
+    raise RuntimeError(
+        "No unused text proofreading provider returned a response: "
+        + ", ".join(errors or sorted(excluded) or ["no verified provider key"])
+    )
 
 
 def proofread_title(title: str, context: str, *, enabled: bool = True) -> tuple[str, dict[str, Any]]:
-    """Repair and re-review a title; a reviewer rejection never fails the episode."""
+    """Repair and re-review rejected titles until an AI reviewer approves the exact text."""
     original = " ".join(str(title).split())[:240]
     if not enabled:
         return original, {"status": "disabled", "attempts": 0, "issues": []}
@@ -422,57 +429,99 @@ def proofread_title(title: str, context: str, *, enabled: bool = True) -> tuple[
             "issues": ["No connected text-review provider is available; exact metadata text is retained."],
         }
 
+    # Keep retrying an editorial rejection. Rotate providers between attempts,
+    # and only reset the pool after every configured reviewer has been tried.
+    provider_pool = []
+    if os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEYS"):
+        provider_pool.append("gemini")
+    if os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN") and os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID"):
+        provider_pool.append("cloudflare_workers_ai")
+    if os.getenv("OPENROUTER_API_KEY"):
+        provider_pool.append("openrouter")
+    if os.getenv("ZAI_API_KEY"):
+        provider_pool.append("zai")
+    if os.getenv("GROQ_API_KEY"):
+        provider_pool.append("groq")
+
     current = original
     issues: list[str] = []
     providers: list[str] = []
-    for attempt in range(1, 4):
+    excluded_providers: set[str] = set()
+    attempts = 0
+
+    while True:
+        attempts += 1
+        provider = None
         try:
-            raw, provider = _call_title_proofreader(_proofreader_prompt(current, context, "; ".join(issues)))
-            providers.append(provider)
+            raw, provider = _call_title_proofreader(
+                _proofreader_prompt(current, context, "; ".join(issues)),
+                excluded_providers=excluded_providers,
+            )
+            if provider and provider not in providers:
+                providers.append(provider)
             result = _extract_json_object(raw)
             candidate = " ".join(str(result.get("corrected_title") or current).split())[:240]
+
             if not _safe_spelling_correction(current, candidate):
                 issues = ["The proofreader attempted a broader rewrite instead of a spelling-only correction."]
                 print(
-                    f"Thumbnail title agent rejected a broad rewrite on review {attempt}; requesting a minimal correction.",
+                    f"Thumbnail title agent rejected a broad rewrite on review {attempts}; rotating to another reviewer.",
                     flush=True,
                 )
+                if provider:
+                    excluded_providers.add(provider)
                 continue
+
             current = candidate
             response_issues = result.get("issues")
             issues = [str(item)[:180] for item in response_issues] if isinstance(response_issues, list) else []
-            approved = result.get("approved") is True
+            approved = result.get("approved") is True and not issues
             if approved:
                 status = "passed" if current == original else "corrected_and_passed"
-                if current != original:
-                    print("Thumbnail title agent corrected a spelling/grammar issue and passed the re-check.", flush=True)
-                else:
-                    print("Thumbnail title agent approved the thumbnail title spelling.", flush=True)
+                print(
+                    "Thumbnail title agent approved the corrected title after "
+                    f"{attempts} review attempt(s).",
+                    flush=True,
+                )
                 return current, {
-                    "status": status, "attempts": attempt, "provider": provider,
-                    "issues": issues, "original_title_changed": current != original,
+                    "status": status,
+                    "attempts": attempts,
+                    "provider": provider,
+                    "providers_tried": providers,
+                    "issues": [],
+                    "original_title_changed": current != original,
                 }
+
+            if not issues:
+                issues = ["The reviewer rejected the title without identifying a specific remaining issue."]
             print(
-                f"Thumbnail title agent rejected the title on review {attempt}; applying its correction and re-reviewing.",
+                f"Thumbnail title agent rejected review {attempts}; "
+                "keeping the safe correction and requesting another review.",
                 flush=True,
             )
+            if provider:
+                excluded_providers.add(provider)
+
         except Exception as exc:
+            if provider:
+                excluded_providers.add(provider)
             issues = [f"Proofreader unavailable: {type(exc).__name__}"]
             print(
-                f"Thumbnail title agent could not complete review {attempt}; rotating providers and retrying.",
-                file=sys.stderr, flush=True,
+                f"Thumbnail title agent could not complete review {attempts}; "
+                "rotating to another provider and retrying.",
+                file=sys.stderr,
+                flush=True,
             )
-            time.sleep(min(2 * attempt, 6))
+            time.sleep(min(5 + attempts, 30))
 
-    # Do not fail an episode just because the proofreader service is temporarily
-    # unavailable. The exact text source is retained and the status is visible.
-    return current, {
-        "status": "needs_manual_spelling_check" if issues else "passed",
-        "attempts": 3,
-        "providers": providers,
-        "issues": issues,
-        "original_title_changed": current != original,
-    }
+        if provider_pool and excluded_providers.issuperset(provider_pool):
+            excluded_providers.clear()
+            print(
+                "Thumbnail title reviewers exhausted their current rotation; "
+                "restarting the reviewer pool for another correction cycle.",
+                flush=True,
+            )
+            time.sleep(2)
 
 
 def save_thumbnail(image: Image.Image, path: Path = THUMBNAIL_FILE) -> dict:
