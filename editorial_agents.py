@@ -129,8 +129,8 @@ def _call_reviewer(prompt: str, attempt: int) -> str:
 
 
 def _parse_json_object(raw: str) -> dict[str, Any]:
-    value = re.sub(r"\A\s*\x60{3}(?:json)?\\s*", "", str(raw or ""), flags=re.IGNORECASE)
-    value = re.sub(r"\s*\x60{3}\\s*\Z", "", value)
+    value = re.sub(r"\A\s*\x60{3}(?:json)?\s*", "", str(raw or ""), flags=re.IGNORECASE)
+    value = re.sub(r"\s*\x60{3}\s*\Z", "", value)
     start, end = value.find("{"), value.rfind("}")
     if start < 0 or end <= start:
         raise ValueError("Editorial reviewer did not return a JSON object.")
@@ -145,7 +145,7 @@ def _mask_publication_names(value: object, terms: list[str]) -> str:
     for term in sorted(terms, key=len, reverse=True):
         if term:
             result = re.sub(
-                r"(?<![\\w])" + re.escape(term) + r"(?![\\w])",
+                r"(?<![\w])" + re.escape(term) + r"(?![\w])",
                 "[external source name removed]",
                 result,
                 flags=re.IGNORECASE,
