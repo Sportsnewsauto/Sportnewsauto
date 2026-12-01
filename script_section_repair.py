@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import re
 
+from podcast_policy import find_publication_mentions
+
 
 _NUMBER_TOKEN = re.compile(r"\d+(?:[.,:/-]\d+)*(?:st|nd|rd|th)?", re.IGNORECASE)
 _NUMBERS_ONLY_PROBLEM = "numeric digits were found instead of spoken number wording"
