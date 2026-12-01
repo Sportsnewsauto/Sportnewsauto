@@ -85,6 +85,30 @@ class EditorialAgentWorkerTests(unittest.TestCase):
         self.assertEqual(body["payload"]["generation_checkpoint"], checkpoint)
         self.assertIn("saved script", body["last_error"])
 
+    def test_editorial_agent_environment_never_contains_platform_credentials(self):
+        environment = {
+            "PATH": "/usr/bin",
+            "GEMINI_API_KEY": "workspace-gemini-key",
+            "GEMINI_API_KEYS": '["workspace-gemini-key"]',
+            "CLOUDFLARE_WORKERS_AI_API_TOKEN": "workspace-cf-key",
+            "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "workspace-account",
+            "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON": '{"script_editor":{"enabled":true}}',
+            "PODCASTI_JOB_SOURCE": "manual",
+            "PODCAST_NAME": "Sample Podcast",
+            "SPREAKER_ACCESS_TOKEN": "must-not-leak",
+            "SPREAKER_SHOW_ID": "98765",
+            "SUPABASE_SECRET_KEY": "must-not-leak",
+            "CREDENTIAL_ENCRYPTION_KEY": "must-not-leak",
+        }
+        safe = tenant_worker.build_editorial_agent_process_env(environment)
+        self.assertEqual(safe["GEMINI_API_KEY"], "workspace-gemini-key")
+        self.assertEqual(safe["CLOUDFLARE_WORKERS_AI_API_TOKEN"], "workspace-cf-key")
+        self.assertEqual(safe["PODCASTI_JOB_SOURCE"], "manual")
+        self.assertNotIn("SPREAKER_ACCESS_TOKEN", safe)
+        self.assertNotIn("SPREAKER_SHOW_ID", safe)
+        self.assertNotIn("SUPABASE_SECRET_KEY", safe)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_KEY", safe)
+
     def test_thumbnail_process_environment_never_contains_hosting_credentials(self):
         environment = {
             "PATH": "/usr/bin",

@@ -71,6 +71,7 @@ SCRIPT_FILES = [
 # Copy these into the isolated workspace without executing them as pipeline steps.
 SUPPORT_FILES = [
     "news_coverage.py",
+    "editorial_agents.py",
 ]
 
 
@@ -782,6 +783,136 @@ def persist_generation_checkpoint(
     )
 
 
+def build_editorial_agent_process_env(base_env: dict[str, str]) -> dict[str, str]:
+    """Expose only this workspace's AI keys and podcast identity to editorial agents."""
+    allowed = {
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP",
+        "PYTHONPATH", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+        "GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_TEXT_MODEL",
+        "CLOUDFLARE_WORKERS_AI_API_TOKEN", "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID",
+        "PODCAST_NAME", "PODCAST_DESCRIPTION", "PODCAST_CATEGORY",
+        "PODCAST_LANGUAGE", "PODCAST_COUNTRY", "PODCAST_COVERAGE_REGION",
+        "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON", "PODCASTI_JOB_SOURCE",
+    }
+    return {key: value for key, value in base_env.items() if key in allowed}
+
+
+def run_editorial_agent_stage(
+    stage: str,
+    db: SupabaseRest,
+    job_id: str,
+    job_payload: dict[str, Any],
+    workdir: Path,
+    env: dict[str, str],
+    minimum_characters: int,
+) -> None:
+    """Run one account-scoped editorial stage and persist its approved assets."""
+    completed = job_payload.get("editorial_agent_stages_completed")
+    if not isinstance(completed, list):
+        completed = []
+
+    metadata_path = workdir / "output" / "episode" / "youtube_metadata.json"
+    metadata_text_path = workdir / "output" / "episode" / "youtube_metadata.txt"
+    if stage in completed:
+        if stage == "metadata" and isinstance(job_payload.get("editorial_metadata"), dict):
+            metadata = job_payload["editorial_metadata"]
+            metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+            metadata_text_path.write_text(
+                "YOUTUBE TITLE\n" + str(metadata.get("title") or "")
+                + "\n\nYOUTUBE DESCRIPTION\n" + str(metadata.get("description") or "")
+                + "\n\nYOUTUBE TAGS\n" + ", ".join(metadata.get("tags") or []) + "\n",
+                encoding="utf-8",
+            )
+        print(f"[{stage}] Editorial agent stage already approved; restoring its saved result.", flush=True)
+        return
+
+    if stage == "metadata" and isinstance(job_payload.get("editorial_metadata"), dict):
+        metadata = job_payload["editorial_metadata"]
+        metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    story_path = workdir / "output" / "selected_story.json"
+    if stage == "research" and not isinstance(job_payload.get("generation_checkpoint"), dict):
+        if not story_path.exists():
+            raise RuntimeError("Topic Researcher cannot checkpoint a missing selected story.")
+        story = json.loads(story_path.read_text(encoding="utf-8"))
+        job_payload["generation_in_progress"] = True
+        initial_checkpoint = {
+            "story": story,
+            "sections": [],
+            "minimum_narration_characters": minimum_characters,
+            "conclusion_completed": False,
+            "script_complete": False,
+        }
+        persist_generation_checkpoint(db, job_id, job_payload, initial_checkpoint)
+
+    print(f"Running Podcasti editorial agent stage: {stage}", flush=True)
+    try:
+        subprocess.run(
+            [sys.executable, "editorial_agents.py", stage],
+            cwd=workdir,
+            env=build_editorial_agent_process_env(env),
+            check=True,
+            timeout=165 * 60,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        # Persist accepted editorial changes before the temporary workspace is
+        # deleted, so the same job can resume rather than restarting the review.
+        if stage == "metadata" and metadata_path.exists():
+            try:
+                candidate = json.loads(metadata_path.read_text(encoding="utf-8"))
+                if isinstance(candidate, dict):
+                    job_payload["editorial_metadata"] = candidate
+                    db.patch(
+                        "publishing_jobs",
+                        {"id": f"eq.{job_id}", "status": "eq.processing"},
+                        {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+                    )
+            except (OSError, json.JSONDecodeError):
+                pass
+        if stage in {"script", "final"}:
+            current_story = {}
+            if story_path.exists():
+                candidate = json.loads(story_path.read_text(encoding="utf-8"))
+                if isinstance(candidate, dict):
+                    current_story = candidate
+            checkpoint = read_generation_checkpoint(workdir, current_story, minimum_characters)
+            if checkpoint.get("checkpoint_valid"):
+                persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
+        raise
+
+    if stage == "metadata":
+        if not metadata_path.exists():
+            raise RuntimeError("Metadata Editor exited without saving reviewed metadata.")
+        job_payload["editorial_metadata"] = json.loads(metadata_path.read_text(encoding="utf-8"))
+
+    completed = list(completed)
+    completed.append(stage)
+    job_payload["editorial_agent_stages_completed"] = completed
+
+    if stage in {"research", "script", "final"}:
+        story = {}
+        if story_path.exists():
+            candidate = json.loads(story_path.read_text(encoding="utf-8"))
+            if isinstance(candidate, dict):
+                story = candidate
+        checkpoint = read_generation_checkpoint(workdir, story, minimum_characters)
+        if stage == "research" and not checkpoint.get("checkpoint_valid"):
+            checkpoint.update({
+                "story": story,
+                "sections": [],
+                "minimum_narration_characters": minimum_characters,
+                "conclusion_completed": False,
+                "script_complete": False,
+            })
+        persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
+    else:
+        db.patch(
+            "publishing_jobs",
+            {"id": f"eq.{job_id}", "status": "eq.processing"},
+            {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+        )
+
+
 def read_generation_checkpoint(
     workdir: Path,
     fallback_story: dict[str, Any],
@@ -1240,6 +1371,10 @@ def run_pipeline(
             editorial_agent_settings=editorial_agent_settings,
         )
 
+        # Editorial subprocesses receive only this account's reviewer settings and AI keys.
+        env["PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON"] = json.dumps(editorial_agent_settings)
+        env["PODCASTI_JOB_SOURCE"] = str(job_payload.get("source") or "workspace_schedule")
+
         generation_checkpoint = job_payload.get("generation_checkpoint")
         if not isinstance(generation_checkpoint, dict):
             generation_checkpoint = None
@@ -1269,6 +1404,8 @@ def run_pipeline(
                 job_payload.pop("generation_checkpoint", None)
                 job_payload.pop("generation_in_progress", None)
                 job_payload.pop("generation_retry_count", None)
+                job_payload.pop("editorial_agent_stages_completed", None)
+                job_payload.pop("editorial_metadata", None)
                 job_payload["generation_activity"] = {
                     "phase": "selecting_story",
                     "section_number": None,
@@ -1299,6 +1436,10 @@ def run_pipeline(
                 print(
                     f"[{owner_id}] Skipping source fetch; restoring the original selected story.",
                     flush=True,
+                )
+                run_editorial_agent_stage(
+                    "research", db, job_id, job_payload, workdir, env,
+                    minimum_narration_characters,
                 )
                 continue
 
@@ -1426,21 +1567,61 @@ def run_pipeline(
                     ) from exc
                 raise
 
+            if filename == "fetch_news.py":
+                # Start a durable checkpoint before optional agents run so a
+                # reviewer rejection never turns a valid episode into a failed job.
+                run_editorial_agent_stage(
+                    "research", db, job_id, job_payload, workdir, env,
+                    minimum_narration_characters,
+                )
+
+            if filename == "clean_script.py":
+                run_editorial_agent_stage(
+                    "script", db, job_id, job_payload, workdir, env,
+                    minimum_narration_characters,
+                )
+
             if filename == "generate_metadata.py":
                 metadata_checkpoint_path = workdir / "output" / "episode" / "youtube_metadata.json"
                 if not metadata_checkpoint_path.exists():
                     raise RuntimeError(
                         "Metadata generation exited without saving the required episode metadata."
                     )
-                job_payload["generation_in_progress"] = False
-                persist_generation_checkpoint(
-                    db,
-                    job_id,
-                    job_payload,
-                    job_payload.get("generation_checkpoint") or read_generation_checkpoint(
-                        workdir, story or {}, minimum_narration_characters
-                    ),
+                run_editorial_agent_stage(
+                    "metadata", db, job_id, job_payload, workdir, env,
+                    minimum_narration_characters,
                 )
+
+            if filename == "generate_thumbnail.py":
+                # Thumbnail title proofreading may correct the final metadata
+                # title. Persist that exact value so retries cannot restore
+                # the pre-proofread title from the metadata-editor checkpoint.
+                thumbnail_metadata_path = workdir / "output" / "episode" / "youtube_metadata.json"
+                if thumbnail_metadata_path.exists():
+                    job_payload["editorial_metadata"] = json.loads(
+                        thumbnail_metadata_path.read_text(encoding="utf-8")
+                    )
+                completed_agent_stages = job_payload.get("editorial_agent_stages_completed")
+                if isinstance(completed_agent_stages, list) and "final" in completed_agent_stages:
+                    # Thumbnail generation can alter the title on a later
+                    # recovery attempt, so the final gate must re-check it.
+                    job_payload["editorial_agent_stages_completed"] = [
+                        item for item in completed_agent_stages if item != "final"
+                    ]
+                db.patch(
+                    "publishing_jobs",
+                    {"id": f"eq.{job_id}", "status": "eq.processing"},
+                    {"payload": job_payload, "updated_at": iso_utc(now_utc())},
+                )
+                run_editorial_agent_stage(
+                    "final", db, job_id, job_payload, workdir, env,
+                    minimum_narration_characters,
+                )
+                job_payload["generation_in_progress"] = False
+                checkpoint = read_generation_checkpoint(
+                    workdir, story or {}, minimum_narration_characters
+                )
+                persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
 
         story_path = workdir / "output" / "selected_story.json"
         metadata_path = workdir / "output" / "episode" / "youtube_metadata.json"
