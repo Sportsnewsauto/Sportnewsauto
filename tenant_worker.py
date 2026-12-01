@@ -480,6 +480,19 @@ def workspace_episode_limits(workspace: dict[str, Any], workspace_plan: str) -> 
     return daily_limit, monthly_limit
 
 
+def workspace_narration_limits(
+    settings: dict[str, Any], workspace_plan: str
+) -> tuple[int, int, int]:
+    """Return this workspace's target, required floor, and hard ceiling."""
+    if workspace_plan == "free":
+        return 5000, 5000, 5000
+    minimum_required = 50000
+    maximum_allowed = 60000
+    target = int(settings.get("minimum_narration_characters") or 55000)
+    target = min(maximum_allowed, max(minimum_required, target))
+    return target, minimum_required, maximum_allowed
+
+
 def covered_history(db: SupabaseRest, owner_id: str) -> dict[str, list[str]]:
     rows = db.select(
         "episodes",
@@ -1353,17 +1366,11 @@ def run_pipeline(
     ad_slots = workspace_ad_slots(db, owner_id)
 
     history = covered_history(db, owner_id)
-    is_free_workspace = workspace_plan == "free"
-    minimum_required_narration_characters = 5000 if is_free_workspace else 50000
-    maximum_narration_characters = 5000 if is_free_workspace else 60000
-    default_narration_target = 5000 if is_free_workspace else 55000
-    minimum_narration_characters = int(
-        settings.get("minimum_narration_characters") or default_narration_target
-    )
-    minimum_narration_characters = min(
+    (
+        minimum_narration_characters,
+        minimum_required_narration_characters,
         maximum_narration_characters,
-        max(minimum_required_narration_characters, minimum_narration_characters),
-    )
+    ) = workspace_narration_limits(settings, workspace_plan)
 
     config = {
         "rss_feeds": feeds,
