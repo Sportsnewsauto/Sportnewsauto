@@ -63,6 +63,42 @@ class GenerationCheckpointTests(unittest.TestCase):
         self.assertFalse(resumed["conclusion_completed"])
         self.assertEqual(progress["completed_sections"], 2)
 
+    def test_checkpoint_limits_are_rebased_to_the_current_account_plan(self):
+        checkpoint = {
+            "story": {"title": "Plan changed during recovery"},
+            "sections": ["An accepted section."],
+            "minimum_narration_characters": 16000,
+            "minimum_required_narration_characters": 15000,
+            "maximum_narration_characters": 25000,
+            "conclusion_completed": True,
+            "script_complete": True,
+        }
+
+        rebased = tenant_worker.rebase_generation_checkpoint_limits(
+            checkpoint, target=55000, minimum_required=50000, maximum_allowed=60000
+        )
+
+        self.assertEqual(rebased["sections"], checkpoint["sections"])
+        self.assertTrue(rebased["conclusion_completed"])
+        self.assertEqual(rebased["minimum_narration_characters"], 55000)
+        self.assertEqual(rebased["minimum_required_narration_characters"], 50000)
+        self.assertEqual(rebased["maximum_narration_characters"], 60000)
+        self.assertNotIn("previous_maximum_narration_characters", rebased)
+
+    def test_admin_checkpoint_downgrade_remembers_the_old_maximum_for_safe_trimming(self):
+        checkpoint = {
+            "story": {"title": "Plan downgraded"},
+            "sections": ["x" * 30000],
+            "minimum_narration_characters": 55000,
+            "minimum_required_narration_characters": 50000,
+            "maximum_narration_characters": 60000,
+        }
+        rebased = tenant_worker.rebase_generation_checkpoint_limits(
+            checkpoint, target=20000, minimum_required=15000, maximum_allowed=25000
+        )
+        self.assertEqual(rebased["previous_maximum_narration_characters"], 60000)
+        self.assertEqual(rebased["maximum_narration_characters"], 25000)
+
     def test_workspace_narration_target_and_floor_survive_worker_restart(self):
         story = {"title": "Workspace-specific narration target"}
         checkpoint = {
