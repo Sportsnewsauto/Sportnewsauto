@@ -90,7 +90,7 @@ jobs:
         id: local-ai
         if: steps.prerequisites.outputs.enabled == 'true' && steps.pending.outputs.has_work == 'true'
         run: |
-          if python -m pip install --no-cache-dir --only-binary=llama-cpp-python "llama-cpp-python>=0.3.16,<0.4" --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu; then
+          if python -m pip install --no-cache-dir --only-binary=llama-cpp-python "llama-cpp-python>=0.3.25,<0.4" --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu; then
             python -c "import llama_cpp; print('llama-cpp-python CPU runtime is ready.')"
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
