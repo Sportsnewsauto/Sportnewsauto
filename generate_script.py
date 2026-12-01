@@ -15,9 +15,9 @@ from google.genai import types
 
 from podcast_policy import find_publication_mentions, load_publication_terms
 from script_section_repair import (
-    apply_sentence_repair_response,
-    build_sentence_repair_prompt,
-    find_sentence_repair_targets,
+    apply_token_repair_response,
+    build_token_repair_prompt,
+    find_token_repair_targets,
     is_numbers_only_repair,
     number_only_repair_preserves_text,
     repair_publication_mentions_locally,
@@ -1049,10 +1049,11 @@ def generate_section(
                 narration = clean_response(response.text or "")
             else:
                 try:
-                    narration = apply_sentence_repair_response(
+                    narration = apply_token_repair_response(
                         repair_anchor,
                         repair_targets or [],
                         response.text or "",
+                        publication_terms,
                     )
                 except ValueError as exc:
                     # Do not let an invalid response replace or rewrite the saved draft.
@@ -1060,7 +1061,7 @@ def generate_section(
                     repair_response_rejected = True
                     print(
                         f"{getattr(response, 'provider', 'AI provider')} returned an invalid "
-                        f"sentence-only repair ({type(exc).__name__}); the existing section is unchanged.",
+                        f"token-only repair ({type(exc).__name__}); the existing section is unchanged.",
                         flush=True,
                     )
         except Exception as exc:
@@ -1127,7 +1128,7 @@ def generate_section(
             section_number=section_number,
             attempt=attempt,
             provider=provider_name,
-            message=f"The draft for section {section_number} needs a sentence-scoped repair before it can be saved.",
+            message=f"The draft for section {section_number} has isolated validation token(s) to repair before it can be saved.",
         )
         if provider_name:
             # A draft that fails content validation is not evidence that the API
@@ -1152,26 +1153,26 @@ def generate_section(
         if repair_anchor is None or not repair_response_rejected:
             repair_anchor = narration
         repair_problems = list(problems)
-        repair_targets = find_sentence_repair_targets(
+        repair_targets = find_token_repair_targets(
             repair_anchor,
             repair_problems,
             publication_terms,
         )
         if not repair_targets:
             raise RuntimeError(
-                f"Could not isolate the sentences needing repair in {label} {section_number}: "
+                f"Could not isolate the exact error tokens needing repair in {label} {section_number}: "
                 f"{', '.join(problems)}"
             )
 
-        current_prompt = build_sentence_repair_prompt(
+        current_prompt = build_token_repair_prompt(
             targets=repair_targets,
             validation_problems=repair_problems,
             previous_provider=provider_name,
         )
         print(
-            f"Sending {len(repair_targets)} affected sentence(s) from the existing {label} "
-            f"{section_number} to the next AI. All other section text will remain unchanged. "
-            f"Issues: {'; '.join(problems)}",
+            f"Sending {len(repair_targets)} exact error token(s) from the existing {label} "
+            f"{section_number} to the next AI. Every character outside those token spans "
+            f"will remain unchanged. Issues: {'; '.join(problems)}",
             flush=True,
         )
 
