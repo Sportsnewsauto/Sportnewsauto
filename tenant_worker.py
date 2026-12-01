@@ -1734,6 +1734,169 @@ def process_publish_job(db: SupabaseRest, job: dict[str, Any]) -> None:
     )
 
 
+def process_thumbnail_repair_job(db: SupabaseRest, job: dict[str, Any]) -> None:
+    """Regenerate only the thumbnail for an existing Spreaker episode."""
+    owner_id = str(job.get("owner_id") or "")
+    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    episode_id = str(payload.get("episode_id") or "").strip()
+    if not owner_id or not episode_id:
+        raise RuntimeError("Thumbnail repair job is missing its workspace or episode ID.")
+
+    episode_rows = db.select(
+        "episodes",
+        select="id,title,description,status,spreaker_episode_id,source_data",
+        id=f"eq.{episode_id}",
+        owner_id=f"eq.{owner_id}",
+        limit="1",
+    )
+    if not episode_rows:
+        raise RuntimeError("The episode does not belong to this workspace.")
+    episode = episode_rows[0]
+    spreaker_episode_id = str(episode.get("spreaker_episode_id") or "").strip()
+    if not re.fullmatch(r"\\d{1,32}", spreaker_episode_id):
+        raise RuntimeError("This episode has no valid Spreaker episode ID, so its thumbnail cannot be replaced.")
+
+    workspace_rows = db.select(
+        "workspaces",
+        select="plan,subscription_status,subscription_expires_at",
+        owner_id=f"eq.{owner_id}",
+        limit="1",
+    )
+    if not workspace_rows:
+        raise RuntimeError("Workspace access could not be verified for thumbnail repair.")
+    workspace = workspace_rows[0]
+    plan = effective_workspace_plan(workspace, now_utc())
+    if plan not in {"admin", "lifetime"}:
+        raise RuntimeError("Quick thumbnail repair is available only to Admin and permanent Lifetime accounts.")
+
+    credentials = load_credentials(db, owner_id)
+    verified = connected_providers(db, owner_id)
+    if "spreaker" not in verified or not credentials.get("spreaker"):
+        raise RuntimeError("Reconnect this workspace's Spreaker account before repairing its thumbnail.")
+    token, _ = usable_spreaker_token(db, owner_id, credentials["spreaker"])
+
+    settings_rows = db.select(
+        "workspace_settings",
+        select="category",
+        owner_id=f"eq.{owner_id}",
+        limit="1",
+    )
+    settings = settings_rows[0] if settings_rows else {}
+    category = str(settings.get("category") or "General").strip() or "General"
+    title = " ".join(str(episode.get("title") or "").split())[:240]
+    if not title:
+        raise RuntimeError("The saved episode title is missing, so a replacement thumbnail cannot be composed.")
+
+    cloudflare_token = ""
+    cloudflare_account_id = ""
+    cloudflare_bundle = credentials.get("cloudflare_ai", "")
+    if "cloudflare_ai" in verified and cloudflare_bundle:
+        try:
+            cloudflare_data = json.loads(cloudflare_bundle)
+            if isinstance(cloudflare_data, dict):
+                cloudflare_token = str(cloudflare_data.get("api_token") or "")
+                cloudflare_account_id = str(cloudflare_data.get("account_id") or "")
+        except json.JSONDecodeError:
+            print(
+                f"[{owner_id}] Saved Cloudflare Workers AI credential is malformed; "
+                "the thumbnail generator will use its text-free local fallback.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    with tempfile.TemporaryDirectory(prefix=f"podcasti-thumbnail-repair-{episode_id[:8]}-") as temporary:
+        workdir = Path(temporary)
+        output_dir = workdir / "output" / "episode"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "generate_thumbnail.py", workdir / "generate_thumbnail.py")
+        (output_dir / "youtube_metadata.json").write_text(
+            json.dumps({"title": title}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        # Repair the artwork only. Do not run title proofreading, audio creation,
+        # metadata generation, script generation, or any episode publishing step.
+        image_env = {
+            "PATH": os.getenv("PATH", ""),
+            "HOME": os.getenv("HOME", ""),
+            "LANG": os.getenv("LANG", "C.UTF-8"),
+            "LC_ALL": os.getenv("LC_ALL", "C.UTF-8"),
+            "TMPDIR": os.getenv("TMPDIR", "/tmp"),
+            "OMP_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "2",
+            "CLOUDFLARE_WORKERS_AI_API_TOKEN": cloudflare_token,
+            "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": cloudflare_account_id,
+            "PODCAST_CATEGORY": category,
+            "PODCASTI_THUMBNAIL_REVIEWER_ENABLED": "false",
+        }
+        print(
+            f"[{owner_id}] Regenerating artwork only for Spreaker episode {spreaker_episode_id}.",
+            flush=True,
+        )
+        subprocess.run(
+            [sys.executable, "generate_thumbnail.py"],
+            cwd=workdir,
+            env=image_env,
+            check=True,
+            timeout=12 * 60,
+        )
+
+        thumbnail_path = output_dir / "thumbnail.jpg"
+        if not thumbnail_path.is_file() or thumbnail_path.stat().st_size == 0:
+            raise RuntimeError("Thumbnail generator did not save a replacement JPEG.")
+        if thumbnail_path.stat().st_size > 5 * 1024 * 1024:
+            raise RuntimeError("Replacement thumbnail exceeds Spreaker's five-megabyte image limit.")
+        from PIL import Image
+        with Image.open(thumbnail_path) as image:
+            image.verify()
+        with Image.open(thumbnail_path) as image:
+            if image.format != "JPEG" or image.size != (1400, 1400):
+                raise RuntimeError("Replacement thumbnail must be a valid 1400 by 1400 JPEG.")
+
+        with thumbnail_path.open("rb") as image_file:
+            response = requests.post(
+                f"https://api.spreaker.com/v2/episodes/{spreaker_episode_id}",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "User-Agent": "Podcasti-Thumbnail-Repair/1.0",
+                },
+                files={"image_file": ("thumbnail.jpg", image_file, "image/jpeg")},
+                timeout=(30, 120),
+            )
+        if not response.ok:
+            raise RuntimeError(
+                f"Spreaker refused the replacement thumbnail (HTTP {response.status_code})."
+            )
+
+        try:
+            thumbnail_info = json.loads(
+                (output_dir / "thumbnail.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            thumbnail_info = {}
+
+    source_data = episode.get("source_data")
+    source_data = dict(source_data) if isinstance(source_data, dict) else {}
+    source_data["thumbnail_repair"] = {
+        "status": "succeeded",
+        "repaired_at": iso_utc(now_utc()),
+        "provider": thumbnail_info.get("provider"),
+        "review_status": (thumbnail_info.get("review") or {}).get("status")
+            if isinstance(thumbnail_info.get("review"), dict) else None,
+    }
+    db.patch(
+        "episodes",
+        {"id": f"eq.{episode_id}", "owner_id": f"eq.{owner_id}"},
+        {"source_data": source_data, "updated_at": iso_utc(now_utc())},
+    )
+    print(
+        f"[{owner_id}] Replacement thumbnail uploaded to existing Spreaker episode "
+        f"{spreaker_episode_id}. Audio, script and episode status were not changed.",
+        flush=True,
+    )
+
+
 # A pipeline subprocess is allowed up to 165 minutes. Four hours gives it
 # additional shutdown/checkpoint time before treating its lease as abandoned.
 STALE_PROCESSING_TIMEOUT = timedelta(hours=4)
@@ -1836,6 +1999,8 @@ def process_queued_jobs(db: SupabaseRest, worker_id: str):
 
             if job["job_type"] == "publish_episode":
                 process_publish_job(db, job)
+            elif job["job_type"] == "repair_thumbnail":
+                process_thumbnail_repair_job(db, job)
             elif job["job_type"] == "generate_episode":
                 workspace_rows = db.select(
                     "workspaces",
