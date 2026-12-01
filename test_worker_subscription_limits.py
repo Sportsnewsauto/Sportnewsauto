@@ -6,7 +6,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from datetime import datetime, timezone
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
@@ -94,8 +94,23 @@ class PodcastWorkspaceIdentityTests(unittest.TestCase):
             ("Podcasti", "General"),
         )
 
+    def test_restored_metadata_is_rebranded_with_the_current_show_name(self):
+        metadata = {
+            "title": "An episode title",
+            "description": "contains AI\n\nIn this episode of my podcast, we examine a major change.",
+            "tags": ["analysis"],
+        }
+        result = tenant_worker.normalize_workspace_metadata_identity(
+            metadata,
+            "Sports News Podcast",
+        )
+        self.assertTrue(result["description"].startswith(
+            "contains AI\n\nIn this episode of Sports News Podcast,"
+        ))
+        self.assertNotIn("my podcast", result["description"].lower())
+
     def test_resolves_title_from_selected_spreaker_show(self):
-        response = unittest.mock.Mock()
+        response = Mock()
         response.ok = True
         response.json.return_value = {
             "response": {"show": {"show_id": "12345", "title": "Verified Show"}}
