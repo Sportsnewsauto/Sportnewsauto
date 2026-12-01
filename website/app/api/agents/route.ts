@@ -73,7 +73,7 @@ export async function GET() {
     const row = saved.get(agentKey);
     return {
       agent_key: agentKey,
-      enabled: row?.enabled === true,
+      enabled: row ? row.enabled === true : agentKey === "thumbnail_reviewer",
       run_frequency: isFrequency(row?.run_frequency) ? row.run_frequency : "per_episode",
       updated_at: row?.updated_at ?? null,
     };
