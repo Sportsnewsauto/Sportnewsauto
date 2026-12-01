@@ -6,7 +6,7 @@ import { getUsableSpreakerAccessToken } from "@/lib/server/spreaker-token";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const providers = ["spreaker", "groq", "gemini", "openrouter", "cloudflare_ai", "zai"] as const;
+const providers = ["spreaker", "groq", "gemini", "openrouter", "cloudflare_ai", "zai", "nvidia_nim"] as const;
 type Provider = typeof providers[number];
 
 function isProvider(value: unknown): value is Provider {
@@ -44,7 +44,8 @@ function providerInfoLabel(provider: Provider): string {
   if (provider === "gemini") return "Google Gemini";
   if (provider === "openrouter") return "OpenRouter";
   if (provider === "cloudflare_ai") return "Cloudflare Workers AI";
-  return "Z.AI";
+  if (provider === "zai") return "Z.AI";
+  return "NVIDIA NIM";
 }
 
 export async function GET(request: NextRequest) {
@@ -438,6 +439,7 @@ export async function POST(request: NextRequest) {
         headers: { Authorization: "Bearer " + secret },
       },
       zai: { url: "https://api.z.ai/api/paas/v4/chat/completions", headers: { Authorization: "Bearer " + secret } },
+      nvidia_nim: { url: "https://integrate.api.nvidia.com/v1/models", headers: { Authorization: "Bearer " + secret } },
     };
 
     let providerResponse: Response | null = null;
@@ -456,9 +458,7 @@ export async function POST(request: NextRequest) {
           if (candidate.ok) continue;
         }
       } else if (input.provider === "zai") {
-        // Z.AI's public API reference documents Chat Completions but not a
-        // credential-inspection endpoint. Verify against the fixed free model
-        // with a one-token request instead of relying on an undocumented route.
+        // Verify against the fixed free model with a one-token request.
         providerResponse = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
           method: "POST",
           headers: {
@@ -467,6 +467,24 @@ export async function POST(request: NextRequest) {
           },
           body: JSON.stringify({
             model: "glm-4.7-flash",
+            messages: [{ role: "user", content: "Reply OK." }],
+            max_tokens: 1,
+            stream: false,
+          }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
+        });
+      } else if (input.provider === "nvidia_nim") {
+        // This connection is pinned to NVIDIA's free Nemotron prototype model;
+        // never send a customer key to an arbitrary or paid model identifier.
+        providerResponse = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + secret,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
             messages: [{ role: "user", content: "Reply OK." }],
             max_tokens: 1,
             stream: false,
