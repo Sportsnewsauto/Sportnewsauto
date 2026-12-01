@@ -381,13 +381,13 @@ def generate_content_with_retry(
                 time.sleep(delay)
 
     if provider_role == "repair" and gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
-        print(f"Trying Gemini sentence repair with {len(gemini_keys)} saved key(s).", flush=True)
+        print(f"Trying Gemini token repair with {len(gemini_keys)} saved key(s).", flush=True)
         write_generation_activity(
             "provider_request",
             section_number=section_number,
             attempt=section_attempt,
             provider="Google Gemini",
-            message=f"Repairing failed sentence(s) in section {section_number or '?'} with Google Gemini.",
+            message=f"Repairing failed token(s) in section {section_number or '?'} with Google Gemini.",
         )
         try:
             response = generate_gemini_content(
@@ -399,7 +399,7 @@ def generate_content_with_retry(
                 max_attempts_per_key=1,
             )
             print(
-                f"Gemini sentence repair succeeded using saved key slot {response.key_number}.",
+                f"Gemini token repair succeeded using saved key slot {response.key_number}.",
                 flush=True,
             )
             write_generation_activity(
@@ -416,7 +416,7 @@ def generate_content_with_retry(
             disable_provider_for_run("gemini")
             print(
                 f"Gemini unavailable after trying its saved key(s) ({type(exc).__name__}); "
-                "moving to Cloudflare Workers AI for sentence repair.",
+                "moving to Cloudflare Workers AI for token repair.",
                 flush=True,
             )
 
@@ -464,7 +464,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Cloudflare Workers AI",
-                message=f"Repairing failed sentence(s) in section {section_number or '?'} with Cloudflare Workers AI.",
+                message=f"Repairing failed token(s) in section {section_number or '?'} with Cloudflare Workers AI.",
             )
             print("Trying Cloudflare Workers AI Gemma 4 26B A4B sentence repair.", flush=True)
             result = generate_cloudflare_workers_ai_content(
@@ -527,7 +527,7 @@ def generate_content_with_retry(
             last_provider_name = "Z.AI"
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 
-    # The following open-weight providers may also repair failed sentences.
+    # The following open-weight providers may also repair failed tokens.
     # The repair prompt contains only the flagged sentence(s), never the
     # accepted narration surrounding them.
     if provider_role == "repair" and nvidia_nim_key and provider_enabled_for_run("nvidia_nim") and "nvidia_nim" not in excluded_providers:
@@ -537,7 +537,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="NVIDIA NIM",
-                message=f"Repairing failed sentence(s) in section {section_number or '?'} with NVIDIA NIM.",
+                message=f"Repairing failed token(s) in section {section_number or '?'} with NVIDIA NIM.",
             )
             result = generate_nvidia_nim_content(
                 prompt,
@@ -550,7 +550,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="NVIDIA NIM",
-                message=f"NVIDIA NIM returned a targeted repair for section {section_number or '?'}; validating it.",
+                message=f"NVIDIA NIM returned a targeted token repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="nvidia_nim")
         except Exception as exc:
@@ -566,7 +566,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="OpenRouter",
-                message=f"Repairing failed sentence(s) in section {section_number or '?'} with a free open-weight model.",
+                message=f"Repairing failed token(s) in section {section_number or '?'} with a free open-weight model.",
             )
             result = generate_openrouter_content(prompt, openrouter_key, temperature=0.35, max_tokens=3500)
             write_generation_activity(
@@ -574,7 +574,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="OpenRouter",
-                message=f"OpenRouter returned a targeted repair for section {section_number or '?'}; validating it.",
+                message=f"OpenRouter returned a targeted token repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="openrouter")
         except Exception as exc:
@@ -590,7 +590,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Z.AI",
-                message=f"Repairing failed sentence(s) in section {section_number or '?'} with Z.AI.",
+                message=f"Repairing failed token(s) in section {section_number or '?'} with Z.AI.",
             )
             result = generate_zai_content(prompt, zai_key, temperature=0.35, max_tokens=3500)
             write_generation_activity(
@@ -598,7 +598,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Z.AI",
-                message=f"Z.AI returned a targeted repair for section {section_number or '?'}; validating it.",
+                message=f"Z.AI returned a targeted token repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="zai")
         except Exception as exc:
@@ -733,7 +733,7 @@ def generate_content_with_retry(
                 "Groq, OpenRouter, Z.AI, NVIDIA NIM, local Qwen/Gemma, Google Gemini, or Cloudflare Workers AI."
             )
         raise RuntimeError(
-            "Connect and verify at least one sentence-repair provider: "
+            "Connect and verify at least one token-repair provider: "
             "Google Gemini, Cloudflare Workers AI, local Qwen/Gemma, NVIDIA NIM, OpenRouter, or Z.AI."
         )
     error_type = type(last_provider_error).__name__ if last_provider_error is not None else "NoProviderResponse"
