@@ -480,6 +480,19 @@ def workspace_episode_limits(workspace: dict[str, Any], workspace_plan: str) -> 
     return daily_limit, monthly_limit
 
 
+def workspace_narration_limits(
+    settings: dict[str, Any], workspace_plan: str
+) -> tuple[int, int, int]:
+    """Return this workspace's target, required floor, and hard ceiling."""
+    if workspace_plan == "free":
+        return 5000, 5000, 5000
+    minimum_required = 50000
+    maximum_allowed = 60000
+    target = int(settings.get("minimum_narration_characters") or 55000)
+    target = min(maximum_allowed, max(minimum_required, target))
+    return target, minimum_required, maximum_allowed
+
+
 def covered_history(db: SupabaseRest, owner_id: str) -> dict[str, list[str]]:
     rows = db.select(
         "episodes",
@@ -955,6 +968,7 @@ def read_generation_checkpoint(
     sections: list[str] = []
     conclusion_completed = False
     checkpoint_valid = False
+    progress: dict[str, Any] = {}
     if progress_path.exists():
         try:
             progress = json.loads(progress_path.read_text(encoding="utf-8"))
@@ -974,7 +988,9 @@ def read_generation_checkpoint(
                     and len(sections) == len(raw_sections)
                 )
                 minimum_characters = int(
-                    progress.get("minimum_required_characters") or minimum_characters
+                    progress.get("target_narration_characters")
+                    or progress.get("minimum_required_characters")
+                    or minimum_characters
                 )
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             # save_progress writes the JSON file in place. Ignore a read that
@@ -987,6 +1003,12 @@ def read_generation_checkpoint(
         "story": story,
         "sections": sections,
         "minimum_narration_characters": minimum_characters,
+        "minimum_required_narration_characters": int(
+            progress.get("minimum_required_characters") or minimum_characters
+        ),
+        "maximum_narration_characters": int(
+            progress.get("maximum_narration_characters") or 60000
+        ) if isinstance(progress, dict) else 60000,
         "conclusion_completed": conclusion_completed,
         "script_complete": bool(checkpoint_valid and script_path.exists() and conclusion_completed),
         "checkpoint_valid": checkpoint_valid,
@@ -1012,7 +1034,15 @@ def restore_generation_checkpoint(workdir: Path, checkpoint: dict[str, Any]) -> 
         "completed_sections": len(sections),
         "current_narration_characters": len(narration),
         "minimum_required_characters": int(
+            checkpoint.get("minimum_required_narration_characters")
+            or checkpoint.get("minimum_narration_characters")
+            or 13500
+        ),
+        "target_narration_characters": int(
             checkpoint.get("minimum_narration_characters") or 13500
+        ),
+        "maximum_narration_characters": int(
+            checkpoint.get("maximum_narration_characters") or 60000
         ),
         "sections": sections,
         "conclusion_completed": bool(checkpoint.get("conclusion_completed")),
@@ -1353,15 +1383,18 @@ def run_pipeline(
     ad_slots = workspace_ad_slots(db, owner_id)
 
     history = covered_history(db, owner_id)
-    maximum_narration_characters = 5000 if workspace_plan == "free" else 50000
-    minimum_narration_characters = int(settings.get("minimum_narration_characters") or 13500)
-    minimum_narration_characters = min(max(5000, minimum_narration_characters), maximum_narration_characters)
+    (
+        minimum_narration_characters,
+        minimum_required_narration_characters,
+        maximum_narration_characters,
+    ) = workspace_narration_limits(settings, workspace_plan)
 
     config = {
         "rss_feeds": feeds,
         "news_coverage_region": str(settings.get("news_coverage_region") or "global"),
         "max_story_age_hours": 24,
         "minimum_narration_characters": minimum_narration_characters,
+        "minimum_required_narration_characters": minimum_required_narration_characters,
         "maximum_narration_characters": maximum_narration_characters,
         "tts_enabled": True,
         "timezone": settings.get("timezone") or workspace.get("timezone") or "Africa/Nairobi",
@@ -1410,9 +1443,10 @@ def run_pipeline(
             )
             minimum_narration_characters = min(
                 maximum_narration_characters,
-                max(5000, checkpoint_minimum),
+                max(minimum_required_narration_characters, checkpoint_minimum),
             )
             config["minimum_narration_characters"] = minimum_narration_characters
+            config["minimum_required_narration_characters"] = minimum_required_narration_characters
             story = restore_generation_checkpoint(workdir, generation_checkpoint)
             promotion_reason = promotional_story_reason(story)
             if promotion_reason:

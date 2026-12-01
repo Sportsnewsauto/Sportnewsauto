@@ -63,6 +63,33 @@ class GenerationCheckpointTests(unittest.TestCase):
         self.assertFalse(resumed["conclusion_completed"])
         self.assertEqual(progress["completed_sections"], 2)
 
+    def test_workspace_narration_target_and_floor_survive_worker_restart(self):
+        story = {"title": "Workspace-specific narration target"}
+        checkpoint = {
+            "story": story,
+            "sections": ["Accepted paid-plan narration."],
+            "minimum_narration_characters": 55000,
+            "minimum_required_narration_characters": 50000,
+            "maximum_narration_characters": 60000,
+            "conclusion_completed": False,
+            "script_complete": False,
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            workdir = Path(temporary)
+            tenant_worker.restore_generation_checkpoint(workdir, checkpoint)
+            progress = json.loads(
+                (workdir / "output" / "episode" / "sections_progress.json").read_text()
+            )
+            resumed = tenant_worker.read_generation_checkpoint(workdir, {}, 55000)
+
+        self.assertEqual(progress["target_narration_characters"], 55000)
+        self.assertEqual(progress["minimum_required_characters"], 50000)
+        self.assertEqual(progress["maximum_narration_characters"], 60000)
+        self.assertEqual(resumed["minimum_narration_characters"], 55000)
+        self.assertEqual(resumed["minimum_required_narration_characters"], 50000)
+        self.assertEqual(resumed["maximum_narration_characters"], 60000)
+
     def test_completed_conclusion_is_restored_without_generating_another(self):
         story = {"title": "Completed test story"}
         checkpoint = {
