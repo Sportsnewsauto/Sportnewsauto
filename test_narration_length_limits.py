@@ -88,7 +88,7 @@ class NarrationLengthLimitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             progress_path = Path(temporary) / "sections_progress.json"
             story = {"title": "Checkpoint story"}
-            generate_script.save_progress(
+            generate_script.save_generation_section_progress(
                 progress_path,
                 story,
                 ["Existing conclusion."],
@@ -97,7 +97,7 @@ class NarrationLengthLimitTests(unittest.TestCase):
                 minimum_total=50000,
                 maximum_total=60000,
             )
-            generate_script.save_progress(
+            generate_script.save_generation_section_progress(
                 progress_path,
                 story,
                 ["Existing conclusion.", "Additional body section."],
