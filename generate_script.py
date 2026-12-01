@@ -517,7 +517,7 @@ def make_prompt(
     podcast_name = os.getenv("PODCAST_NAME", "Podcasti")
     podcast_description = os.getenv("PODCAST_DESCRIPTION", "")
     language = os.getenv("PODCAST_LANGUAGE", "en")
-    country = os.getenv("PODCAST_COUNTRY", "")
+    coverage_region = os.getenv("PODCAST_COVERAGE_REGION", "global")
 
     return f"""
 ROLE
@@ -530,7 +530,7 @@ Podcast name: {podcast_name}
 Podcast description and audience context: {podcast_description}
 Podcast category: {category}
 Requested language: {language}
-Country or regional focus, when relevant: {country}
+News coverage region, when relevant: {coverage_region}
 
 UNIVERSAL TASK
 Adapt your research approach, tone, vocabulary, structure, and storytelling
