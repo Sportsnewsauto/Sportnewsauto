@@ -987,7 +987,9 @@ def read_generation_checkpoint(
                     and len(sections) == len(raw_sections)
                 )
                 minimum_characters = int(
-                    progress.get("minimum_required_characters") or minimum_characters
+                    progress.get("target_narration_characters")
+                    or progress.get("minimum_required_characters")
+                    or minimum_characters
                 )
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             # save_progress writes the JSON file in place. Ignore a read that
@@ -1000,6 +1002,12 @@ def read_generation_checkpoint(
         "story": story,
         "sections": sections,
         "minimum_narration_characters": minimum_characters,
+        "minimum_required_narration_characters": int(
+            progress.get("minimum_required_characters") or minimum_characters
+        ),
+        "maximum_narration_characters": int(
+            progress.get("maximum_narration_characters") or 60000
+        ) if isinstance(progress, dict) else 60000,
         "conclusion_completed": conclusion_completed,
         "script_complete": bool(checkpoint_valid and script_path.exists() and conclusion_completed),
         "checkpoint_valid": checkpoint_valid,
@@ -1025,7 +1033,15 @@ def restore_generation_checkpoint(workdir: Path, checkpoint: dict[str, Any]) -> 
         "completed_sections": len(sections),
         "current_narration_characters": len(narration),
         "minimum_required_characters": int(
+            checkpoint.get("minimum_required_narration_characters")
+            or checkpoint.get("minimum_narration_characters")
+            or 13500
+        ),
+        "target_narration_characters": int(
             checkpoint.get("minimum_narration_characters") or 13500
+        ),
+        "maximum_narration_characters": int(
+            checkpoint.get("maximum_narration_characters") or 60000
         ),
         "sections": sections,
         "conclusion_completed": bool(checkpoint.get("conclusion_completed")),
