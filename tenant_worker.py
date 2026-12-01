@@ -831,19 +831,27 @@ def run_editorial_agent_stage(
         metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
     story_path = workdir / "output" / "selected_story.json"
-    if stage == "research" and not isinstance(job_payload.get("generation_checkpoint"), dict):
-        if not story_path.exists():
-            raise RuntimeError("Topic Researcher cannot checkpoint a missing selected story.")
-        story = json.loads(story_path.read_text(encoding="utf-8"))
+    if stage == "research":
+        checkpoint = job_payload.get("generation_checkpoint")
+        if not isinstance(checkpoint, dict):
+            if not story_path.exists():
+                raise RuntimeError("Topic Researcher cannot checkpoint a missing selected story.")
+            story = json.loads(story_path.read_text(encoding="utf-8"))
+            checkpoint = {
+                "story": story,
+                "sections": [],
+                "minimum_narration_characters": minimum_characters,
+                "conclusion_completed": False,
+                "script_complete": False,
+            }
+            job_payload["generation_checkpoint"] = checkpoint
+
+        # Every research-stage attempt must be recoverable, including retries
+        # that already have an initial story checkpoint from a previous lease.
+        # queue_generation_retry() clears this flag after requeueing; restore it
+        # before invoking Topic Researcher so another failure is requeued again.
         job_payload["generation_in_progress"] = True
-        initial_checkpoint = {
-            "story": story,
-            "sections": [],
-            "minimum_narration_characters": minimum_characters,
-            "conclusion_completed": False,
-            "script_complete": False,
-        }
-        persist_generation_checkpoint(db, job_id, job_payload, initial_checkpoint)
+        persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
 
     print(f"Running Podcasti editorial agent stage: {stage}", flush=True)
     try:
