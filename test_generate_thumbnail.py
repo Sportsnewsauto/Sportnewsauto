@@ -130,14 +130,17 @@ class GenerateThumbnailTests(unittest.TestCase):
         self.assertEqual(proofreader.call_count, 2)
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-proofreader-key"}, clear=False)
-    @patch("generate_thumbnail._call_title_proofreader", return_value=(
-        json.dumps({"approved": True, "corrected_title": "The Entirely Different Story", "issues": []}),
-        "gemini",
-    ))
-    def test_title_proofreader_rejects_broad_rewrites(self, proofreader):
+    @patch("generate_thumbnail.time.sleep")
+    @patch("generate_thumbnail._call_title_proofreader", side_effect=[
+        (json.dumps({"approved": True, "corrected_title": "The Entirely Different Story", "issues": []}), "gemini"),
+        (json.dumps({"approved": True, "corrected_title": "The Climate Crisis", "issues": []}), "gemini"),
+    ])
+    def test_broad_rewrite_rejection_rotates_and_retries_until_title_is_approved(self, proofreader, sleep):
         title, review = thumbnails.proofread_title("The Climate Crisis", "Climate context.")
         self.assertEqual(title, "The Climate Crisis")
-        self.assertNotEqual(review["status"], "corrected_and_passed")
+        self.assertEqual(review["status"], "passed")
+        self.assertEqual(review["attempts"], 2)
+        self.assertEqual(proofreader.call_count, 2)
 
     def test_prompt_uses_original_artwork_and_accepts_targeted_rejection_feedback(self):
         prompt = thumbnails.build_image_prompt(
