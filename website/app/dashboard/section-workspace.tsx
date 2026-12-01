@@ -24,7 +24,7 @@ type WorkspaceSettings = {
 };
 
 const defaultSettings: WorkspaceSettings = {
-  podcast_name: "My Podcast",
+  podcast_name: "",
   podcast_description: "",
   category: "General",
   language: "en",
@@ -448,7 +448,7 @@ function WorkspaceProfile() {
   const supabase = useMemo(() => createClient(), []);
   const [name, setName] = useState("My Podcast Workspace");
   const [timezone, setTimezone] = useState("Africa/Nairobi");
-  const [podcastName, setPodcastName] = useState("My Podcast");
+  const [podcastName, setPodcastName] = useState("");
   const [podcastDescription, setPodcastDescription] = useState("");
   const [category, setCategory] = useState("General");
   const [coverageRegion, setCoverageRegion] = useState("global");
@@ -473,7 +473,7 @@ function WorkspaceProfile() {
       }
       if (podcastSettings) {
         setPodcastName(typeof podcastSettings.podcast_name === "string" && podcastSettings.podcast_name.trim()
-          ? podcastSettings.podcast_name : "My Podcast");
+          ? podcastSettings.podcast_name : "");
         setPodcastDescription(typeof podcastSettings.podcast_description === "string"
           ? podcastSettings.podcast_description : "");
         setCategory(typeof podcastSettings.category === "string" && podcastSettings.category.trim()
@@ -529,7 +529,7 @@ function WorkspaceProfile() {
     <div className="dash-top"><div><p className="section-kicker">ACCOUNT</p><h1>Workspace Settings</h1><p>Set your workspace details, podcast identity and the geographic region covered by your episodes.</p></div></div>
     <form className="panel section-form" onSubmit={save}>
       <label>Workspace name<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} /></label>
-      <label>Podcast name<input required maxLength={120} value={podcastName} onChange={e => setPodcastName(e.target.value)} /></label>
+      <label>Podcast name<input required maxLength={120} placeholder="Filled from your verified Spreaker show when selected" value={podcastName} onChange={e => setPodcastName(e.target.value)} /></label>
       <label>Podcast category<input required maxLength={80} placeholder="General, Sports, History, Finance…" value={category} onChange={e => setCategory(e.target.value)} /></label>
       <label>News coverage region
         <select value={coverageRegion} onChange={e => setCoverageRegion(e.target.value)}>
@@ -549,7 +549,7 @@ function WorkspaceProfile() {
       </label>
       <p className="microcopy">Podcast country and timezone are separate from editorial coverage. The worker checks story headlines and summaries against this region before selecting a story; ambiguous or clearly out-of-region stories are skipped.</p>
       <label>Podcast description<textarea maxLength={1000} rows={4} value={podcastDescription} onChange={e => setPodcastDescription(e.target.value)} /></label>
-      <p className="microcopy">The podcast name, description and category are sent to the AI for this workspace only. New or unconfigured podcasts default to My Podcast and General.</p>
+      <p className="microcopy">When you verify and save a Spreaker show in API Connections, its exact show title is saved here and used at the start of episode descriptions. You can still enter a different display name here. Category defaults to General.</p>
       <label>Timezone<input required value={timezone} onChange={e => setTimezone(e.target.value)} /></label>
       {error && <Notice error>{error}</Notice>}{notice && <Notice>{notice}</Notice>}
       <button className="btn btn-primary" disabled={loading || saving}>{saving ? "Saving…" : "Save workspace"}</button>

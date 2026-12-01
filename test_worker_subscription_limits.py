@@ -6,7 +6,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from datetime import datetime, timezone
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
@@ -56,6 +56,78 @@ class PendingWorkerOutputTests(unittest.TestCase):
 
         self.assertEqual(stdout.getvalue().strip(), "true")
         self.assertIn("Scheduled generation job", stderr.getvalue())
+
+
+class PodcastWorkspaceIdentityTests(unittest.TestCase):
+    def test_generic_workspace_placeholder_uses_selected_spreaker_show_title(self):
+        self.assertEqual(
+            tenant_worker.workspace_podcast_identity(
+                {"podcast_name": "My Podcast", "category": "Sports"},
+                "The Real Show Name",
+            ),
+            ("The Real Show Name", "Sports"),
+        )
+
+    def test_blank_and_podcasti_placeholders_use_selected_spreaker_title(self):
+        for placeholder in ("", "Podcasti"):
+            with self.subTest(placeholder=placeholder):
+                self.assertEqual(
+                    tenant_worker.workspace_podcast_identity(
+                        {"podcast_name": placeholder, "category": "General"},
+                        "Verified Spreaker Show",
+                    )[0],
+                    "Verified Spreaker Show",
+                )
+
+    def test_explicit_workspace_podcast_name_is_preserved(self):
+        self.assertEqual(
+            tenant_worker.workspace_podcast_identity(
+                {"podcast_name": "My Custom Brand", "category": "Sports"},
+                "Different Spreaker Title",
+            )[0],
+            "My Custom Brand",
+        )
+
+    def test_no_placeholder_falls_back_to_product_name_not_my_podcast(self):
+        self.assertEqual(
+            tenant_worker.workspace_podcast_identity({"podcast_name": "", "category": ""}),
+            ("Podcasti", "General"),
+        )
+
+    def test_restored_metadata_is_rebranded_with_the_current_show_name(self):
+        metadata = {
+            "title": "An episode title",
+            "description": "contains AI\n\nIn this episode of my podcast, we examine a major change.",
+            "tags": ["analysis"],
+        }
+        result = tenant_worker.normalize_workspace_metadata_identity(
+            metadata,
+            "Sports News Podcast",
+        )
+        self.assertTrue(result["description"].startswith(
+            "contains AI\n\nIn this episode of Sports News Podcast,"
+        ))
+        self.assertNotIn("my podcast", result["description"].lower())
+
+    def test_resolves_title_from_selected_spreaker_show(self):
+        response = Mock()
+        response.ok = True
+        response.json.return_value = {
+            "response": {"show": {"show_id": "12345", "title": "Verified Show"}}
+        }
+        with patch("tenant_worker.requests.get", return_value=response) as get:
+            title = tenant_worker.resolve_spreaker_show_title("secure-token", "12345")
+        self.assertEqual(title, "Verified Show")
+        self.assertIn("/v2/shows/12345", get.call_args.args[0])
+        self.assertEqual(get.call_args.kwargs["headers"]["Authorization"], "Bearer secure-token")
+
+    def test_rejects_missing_show_title(self):
+        response = Mock()
+        response.ok = True
+        response.json.return_value = {"response": {"show": {"title": ""}}}
+        with patch("tenant_worker.requests.get", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "did not return a title"):
+                tenant_worker.resolve_spreaker_show_title("secure-token", "12345")
 
 
 class SubscriptionEntitlementTests(unittest.TestCase):

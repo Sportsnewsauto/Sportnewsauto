@@ -233,6 +233,7 @@ export async function POST(request: NextRequest) {
       const { error: settingsError } = await supabase.from("workspace_settings").upsert({
         owner_id: user.id,
         spreaker_show_id: showId,
+        podcast_name: matchedShow.title,
         updated_at: new Date().toISOString(),
       }, { onConflict: "owner_id" });
       if (settingsError) {
