@@ -1,4 +1,5 @@
 """Regression tests for account-scoped narration length limits."""
+import json
 import os
 import sys
 import tempfile
@@ -82,6 +83,36 @@ class NarrationLengthLimitTests(unittest.TestCase):
                         50000,
                         60000,
                     )
+
+    def test_extending_a_saved_narration_preserves_its_completed_conclusion_flag(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            progress_path = Path(temporary) / "sections_progress.json"
+            story = {"title": "Checkpoint story"}
+            generate_script.save_generation_section_progress(
+                progress_path,
+                story,
+                ["Existing conclusion."],
+                conclusion_completed=True,
+                target_total=55000,
+                minimum_total=50000,
+                maximum_total=60000,
+            )
+            generate_script.save_generation_section_progress(
+                progress_path,
+                story,
+                ["Existing conclusion.", "Additional body section."],
+                conclusion_completed=True,
+                target_total=55000,
+                minimum_total=50000,
+                maximum_total=60000,
+            )
+            saved = json.loads(progress_path.read_text(encoding="utf-8"))
+
+        self.assertTrue(saved["conclusion_completed"])
+        self.assertEqual(saved["minimum_required_characters"], 50000)
+        self.assertEqual(saved["target_narration_characters"], 55000)
+        self.assertEqual(saved["maximum_narration_characters"], 60000)
+        self.assertEqual(len(saved["sections"]), 2)
 
     def test_more_than_sixty_thousand_characters_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

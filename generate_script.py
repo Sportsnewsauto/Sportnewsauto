@@ -1229,6 +1229,28 @@ def save_progress(
         )
 
 
+def save_generation_section_progress(
+    path,
+    story,
+    sections,
+    *,
+    conclusion_completed,
+    target_total,
+    minimum_total,
+    maximum_total,
+):
+    """Persist appended sections without losing the existing conclusion state."""
+    save_progress(
+        path,
+        story,
+        sections,
+        conclusion_completed=conclusion_completed,
+        target_total=target_total,
+        minimum_total=minimum_total,
+        maximum_total=maximum_total,
+    )
+
+
 def save_final_files(story, sections, minimum_total, maximum_total=None):
     narration_text = "\n\n".join(sections).strip()
     actual_length = len(narration_text)
@@ -1444,10 +1466,11 @@ def main():
             section[:1500] for section in completed[-3:]
         )[-3000:]
 
-        save_progress(
+        save_generation_section_progress(
             progress_file,
             story,
             completed,
+            conclusion_completed=conclusion_completed,
             target_total=target_total,
             minimum_total=minimum_total,
             maximum_total=maximum_total,
@@ -1465,7 +1488,7 @@ def main():
         )
 
     print(
-        f"Body target reached: {len(chr(10).join(completed))} characters.",
+        f"Body target reached: {len("\\n\\n".join(completed).strip())} characters.",
         flush=True,
     )
 
@@ -1520,7 +1543,7 @@ def main():
     write_generation_activity(
         "script_complete",
         section_number=len(completed),
-        message=f"Complete script saved with {len(completed)} accepted sections and {len(chr(10).join(completed)):,} narration characters.",
+        message=f"Complete script saved with {len(completed)} accepted sections and {len("\\n\\n".join(completed).strip()):,} narration characters.",
     )
 
 
