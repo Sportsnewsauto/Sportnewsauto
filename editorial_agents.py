@@ -275,8 +275,11 @@ facts, and do not include an external publication name.
         ) from last_error
 
     story["editorial_research_brief"] = brief[:12000]
-    for field, items in research_values.items():
-        story[f"editorial_research_{field}"] = items
+    story["editorial_research_supported_points"] = research_values["supported_points"]
+    story["editorial_research_unknowns"] = research_values["unknowns"]
+    # This is intentionally "editorial_research_questions", not the
+    # accidentally duplicated "editorial_research_research_questions".
+    story["editorial_research_questions"] = research_values["research_questions"]
     _write_json(STORY_FILE, story)
     _write_json(OUTPUT_DIR / "editorial_research.json", {
         "agent": "topic_researcher",
