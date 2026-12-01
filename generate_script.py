@@ -185,11 +185,19 @@ def generate_content_with_retry(
     }
     last_provider_error = None
     last_provider_name = None
+    fallback_provider_configuration = ()
     if provider_role == "generation":
         provider_configuration = (
             ("groq", "Groq", bool(groq_key)),
             ("openrouter", "OpenRouter", bool(openrouter_key)),
             ("zai", "Z.AI", bool(zai_key)),
+        )
+        # Gemini and Cloudflare remain the dedicated repair providers, but
+        # become emergency full-draft generators only after all three primary
+        # generation providers have failed for the current section.
+        fallback_provider_configuration = (
+            ("gemini", "Gemini", bool(gemini_keys)),
+            ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
         )
         role_label = "script-generation"
     else:
@@ -198,16 +206,21 @@ def generate_content_with_retry(
             ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
         )
         role_label = "sentence-repair"
+    all_provider_configuration = provider_configuration + fallback_provider_configuration
     configured_providers = [
         label for key, label, configured in provider_configuration
         if configured and provider_enabled_for_run(key) and key not in excluded_providers
     ]
+    configured_fallback_providers = [
+        label for key, label, configured in fallback_provider_configuration
+        if configured and provider_enabled_for_run(key) and key not in excluded_providers
+    ]
     unavailable_providers = [
-        label for key, label, configured in provider_configuration
+        label for key, label, configured in all_provider_configuration
         if configured and not provider_enabled_for_run(key)
     ]
     tried_for_section = [
-        label for key, label, configured in provider_configuration
+        label for key, label, configured in all_provider_configuration
         if configured and provider_enabled_for_run(key) and key in excluded_providers
     ]
     print(
@@ -215,6 +228,12 @@ def generate_content_with_retry(
         + (" -> ".join(configured_providers) if configured_providers else "none"),
         flush=True,
     )
+    if configured_fallback_providers:
+        print(
+            "Emergency script-generation fallback (used only after Groq, OpenRouter, "
+            "and Z.AI fail): " + " -> ".join(configured_fallback_providers),
+            flush=True,
+        )
     if tried_for_section:
         print(
             "Skipped for this section after an earlier repair from the same provider "
@@ -223,7 +242,7 @@ def generate_content_with_retry(
         )
     if unavailable_providers:
         print(
-            f"Temporarily unavailable for this {role_label} process after a provider "
+            f"Temporarily unavailable for this AI process after a provider "
             "service, credential, or quota failure: " + ", ".join(unavailable_providers),
             flush=True,
         )
@@ -446,11 +465,95 @@ def generate_content_with_retry(
             last_provider_name = "Z.AI"
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 
-    if not any(configured for _key, _label, configured in provider_configuration):
+    # Last-resort draft generation: only reached after Groq, OpenRouter, and
+    # Z.AI have all failed for this section. Keep this separate from repair mode
+    # so a first-draft prompt is sent in full, not a sentence-repair payload.
+    if provider_role == "generation" and gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
+        print(
+            f"Primary script generators failed; trying Gemini as the first emergency full-script fallback "
+            f"with {len(gemini_keys)} saved key(s).",
+            flush=True,
+        )
+        write_generation_activity(
+            "provider_request",
+            section_number=section_number,
+            attempt=section_attempt,
+            provider="Google Gemini",
+            message=f"Primary generators failed; generating the full draft for section {section_number or '?'} with Google Gemini.",
+        )
+        try:
+            response = generate_gemini_content(
+                prompt,
+                gemini_keys,
+                model=os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite"),
+                temperature=0.55,
+                max_output_tokens=3500,
+                max_attempts_per_key=1,
+            )
+            print(
+                f"Emergency Gemini script generation succeeded using saved key slot {response.key_number}.",
+                flush=True,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Google Gemini",
+                message=f"Google Gemini returned a full script draft for section {section_number or '?'}; validating it.",
+            )
+            return SimpleNamespace(text=response.text, provider="gemini")
+        except Exception as exc:
+            last_provider_error = exc
+            last_provider_name = "Google Gemini emergency generation"
+            disable_provider_for_run("gemini")
+            print(
+                f"Gemini emergency script generation failed ({type(exc).__name__}); "
+                "trying Cloudflare Workers AI next.",
+                flush=True,
+            )
+
+    if provider_role == "generation" and cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai") and "cloudflare_ai" not in excluded_providers:
+        try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Cloudflare Workers AI",
+                message=f"Primary generators failed; generating the full draft for section {section_number or '?'} with Cloudflare Workers AI.",
+            )
+            print(
+                "Trying Cloudflare Workers AI as the final emergency full-script generation fallback.",
+                flush=True,
+            )
+            result = generate_cloudflare_workers_ai_content(
+                prompt,
+                cloudflare_token,
+                cloudflare_account_id,
+                temperature=0.55,
+                max_tokens=3500,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Cloudflare Workers AI",
+                message=f"Cloudflare Workers AI returned a full script draft for section {section_number or '?'}; validating it.",
+            )
+            return SimpleNamespace(text=result.text, provider="cloudflare_ai")
+        except Exception as exc:
+            last_provider_error = exc
+            last_provider_name = "Cloudflare Workers AI emergency generation"
+            disable_provider_for_run("cloudflare_ai")
+            print(
+                f"Cloudflare Workers AI emergency script generation failed ({type(exc).__name__}).",
+                flush=True,
+            )
+
+    if not any(configured for _key, _label, configured in all_provider_configuration):
         if provider_role == "generation":
             raise RuntimeError(
-                "Connect and verify at least one script-generation provider: "
-                "Groq, OpenRouter, or Z.AI."
+                "Connect and verify at least one script-generation provider or emergency fallback: "
+                "Groq, OpenRouter, Z.AI, Google Gemini, or Cloudflare Workers AI."
             )
         raise RuntimeError(
             "Connect and verify at least one sentence-repair provider: "
