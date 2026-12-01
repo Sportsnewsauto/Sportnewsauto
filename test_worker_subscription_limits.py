@@ -58,6 +58,63 @@ class PendingWorkerOutputTests(unittest.TestCase):
         self.assertIn("Scheduled generation job", stderr.getvalue())
 
 
+class PodcastWorkspaceIdentityTests(unittest.TestCase):
+    def test_generic_workspace_placeholder_uses_selected_spreaker_show_title(self):
+        self.assertEqual(
+            tenant_worker.workspace_podcast_identity(
+                {"podcast_name": "My Podcast", "category": "Sports"},
+                "The Real Show Name",
+            ),
+            ("The Real Show Name", "Sports"),
+        )
+
+    def test_blank_and_podcasti_placeholders_use_selected_spreaker_title(self):
+        for placeholder in ("", "Podcasti"):
+            with self.subTest(placeholder=placeholder):
+                self.assertEqual(
+                    tenant_worker.workspace_podcast_identity(
+                        {"podcast_name": placeholder, "category": "General"},
+                        "Verified Spreaker Show",
+                    )[0],
+                    "Verified Spreaker Show",
+                )
+
+    def test_explicit_workspace_podcast_name_is_preserved(self):
+        self.assertEqual(
+            tenant_worker.workspace_podcast_identity(
+                {"podcast_name": "My Custom Brand", "category": "Sports"},
+                "Different Spreaker Title",
+            )[0],
+            "My Custom Brand",
+        )
+
+    def test_no_placeholder_falls_back_to_product_name_not_my_podcast(self):
+        self.assertEqual(
+            tenant_worker.workspace_podcast_identity({"podcast_name": "", "category": ""}),
+            ("Podcasti", "General"),
+        )
+
+    def test_resolves_title_from_selected_spreaker_show(self):
+        response = unittest.mock.Mock()
+        response.ok = True
+        response.json.return_value = {
+            "response": {"show": {"show_id": "12345", "title": "Verified Show"}}
+        }
+        with patch("tenant_worker.requests.get", return_value=response) as get:
+            title = tenant_worker.resolve_spreaker_show_title("secure-token", "12345")
+        self.assertEqual(title, "Verified Show")
+        self.assertIn("/v2/shows/12345", get.call_args.args[0])
+        self.assertEqual(get.call_args.kwargs["headers"]["Authorization"], "Bearer secure-token")
+
+    def test_rejects_missing_show_title(self):
+        response = unittest.mock.Mock()
+        response.ok = True
+        response.json.return_value = {"response": {"show": {"title": ""}}}
+        with patch("tenant_worker.requests.get", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "did not return a title"):
+                tenant_worker.resolve_spreaker_show_title("secure-token", "12345")
+
+
 class SubscriptionEntitlementTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc)
