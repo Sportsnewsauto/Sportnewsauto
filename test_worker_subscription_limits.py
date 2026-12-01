@@ -122,7 +122,7 @@ class PodcastWorkspaceIdentityTests(unittest.TestCase):
         self.assertEqual(get.call_args.kwargs["headers"]["Authorization"], "Bearer secure-token")
 
     def test_rejects_missing_show_title(self):
-        response = unittest.mock.Mock()
+        response = Mock()
         response.ok = True
         response.json.return_value = {"response": {"show": {"title": ""}}}
         with patch("tenant_worker.requests.get", return_value=response):
