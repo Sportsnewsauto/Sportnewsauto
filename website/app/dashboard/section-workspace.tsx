@@ -31,7 +31,7 @@ const defaultSettings: WorkspaceSettings = {
   country: "KE",
   spreaker_show_id: "",
   timezone: "Africa/Nairobi",
-  minimum_narration_characters: 5000,
+  minimum_narration_characters: 55000,
   tts_provider: "kokoro",
   tts_voice: "af_bella",
   publishing_mode: "automatic",
@@ -104,6 +104,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
   const [scriptLimit, setScriptLimit] = useState(5000);
+  const [scriptMinimum, setScriptMinimum] = useState(5000);
 
   useEffect(() => {
     let active = true;
@@ -120,9 +121,11 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         workspace?.subscription_status === "active" &&
         expiry > Date.now()
       );
-      const planLimit = paidWorkspace ? 50000 : 5000;
+      const planLimit = paidWorkspace ? 60000 : 5000;
+      const planMinimum = paidWorkspace ? 50000 : 5000;
       setIsAdmin(fullAccessWorkspace);
       setIsPaid(paidWorkspace && !fullAccessWorkspace);
+      setScriptMinimum(planMinimum);
       setScriptLimit(planLimit);
       if (error) {
         setError("Workspace settings are not available. Apply all Supabase migrations, including 0007 and 0008, then refresh this page.");
@@ -133,14 +136,17 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         setForm({
           ...defaultSettings,
           ...data,
-          minimum_narration_characters: Math.min(Number(data.minimum_narration_characters || defaultSettings.minimum_narration_characters), planLimit),
+          minimum_narration_characters: Math.min(
+            Math.max(Number(data.minimum_narration_characters || (paidWorkspace ? 55000 : 5000)), planMinimum),
+            planLimit,
+          ),
           tts_voice: voiceExists && (fullAccessWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
           publishing_interval_hours: PUBLISHING_INTERVALS.includes(savedInterval as (typeof PUBLISHING_INTERVALS)[number])
             ? savedInterval
             : defaultSettings.publishing_interval_hours,
         });
       } else {
-        setForm({ ...defaultSettings, minimum_narration_characters: planLimit, tts_voice: "af_bella" });
+        setForm({ ...defaultSettings, minimum_narration_characters: paidWorkspace ? 55000 : 5000, tts_voice: "af_bella" });
       }
       setLoading(false);
     }
@@ -166,7 +172,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
     if (
       section === "ai-configuration" &&
       (!Number.isInteger(form.minimum_narration_characters) ||
-        form.minimum_narration_characters < 5000 ||
+        form.minimum_narration_characters < scriptMinimum ||
         form.minimum_narration_characters > scriptLimit)
     ) {
       setError(`Your current plan allows a maximum of ${scriptLimit.toLocaleString()} script characters.`);
@@ -243,7 +249,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
             <input
               type="number"
               inputMode="numeric"
-              min={5000}
+              min={scriptMinimum}
               max={scriptLimit}
               step={500}
               required
@@ -251,7 +257,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
               onChange={e => update("minimum_narration_characters", Number(e.target.value))}
             />
           </label>
-          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts are capped at 5,000 narration characters per episode." : "Paid and lifetime plans allow up to 50,000 narration characters per episode."} Every account uses the same platform writing instructions and AI models. Connect your own Groq and/or Gemini API keys in API Connections.</p>
+          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts are capped at 5,000 narration characters per episode." : "Paid, admin and lifetime accounts can set their own target from 50,000 to 60,000 narration characters per episode. Podcasti generates a buffer and enforces the 60,000-character ceiling."} Each workspace keeps its own script-length setting. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
         </>}
         {section === "audio-settings" && <>
           <label>Text-to-speech provider<input value="Podcasti (provided by platform)" readOnly /></label>
