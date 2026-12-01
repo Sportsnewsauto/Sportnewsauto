@@ -842,13 +842,28 @@ def run_editorial_agent_stage(
         persist_generation_checkpoint(db, job_id, job_payload, initial_checkpoint)
 
     print(f"Running Podcasti editorial agent stage: {stage}", flush=True)
-    subprocess.run(
-        [sys.executable, "editorial_agents.py", stage],
-        cwd=workdir,
-        env=build_editorial_agent_process_env(env),
-        check=True,
-        timeout=165 * 60,
-    )
+    try:
+        subprocess.run(
+            [sys.executable, "editorial_agents.py", stage],
+            cwd=workdir,
+            env=build_editorial_agent_process_env(env),
+            check=True,
+            timeout=165 * 60,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        # A reviewer may have already applied safe sentence repairs before its
+        # lease expires or the next review round fails. Save those accepted
+        # changes before the temporary workspace is deleted.
+        if stage in {"script", "final"}:
+            current_story = {}
+            if story_path.exists():
+                candidate = json.loads(story_path.read_text(encoding="utf-8"))
+                if isinstance(candidate, dict):
+                    current_story = candidate
+            checkpoint = read_generation_checkpoint(workdir, current_story, minimum_characters)
+            if checkpoint.get("checkpoint_valid"):
+                persist_generation_checkpoint(db, job_id, job_payload, checkpoint)
+        raise
 
     if stage == "metadata":
         if not metadata_path.exists():
