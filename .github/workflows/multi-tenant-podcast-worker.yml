@@ -75,6 +75,10 @@ jobs:
           echo "has_work=$pending" >> "$GITHUB_OUTPUT"
           echo "Queued work available: $pending"
 
+      - name: Install OCR engine for the thumbnail reviewer
+        if: steps.prerequisites.outputs.enabled == 'true' && steps.pending.outputs.has_work == 'true'
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+
       - name: Install podcast pipeline dependencies
         id: pipeline-dependencies
         if: steps.prerequisites.outputs.enabled == 'true' && steps.pending.outputs.has_work == 'true'
