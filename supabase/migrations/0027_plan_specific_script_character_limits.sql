@@ -49,7 +49,7 @@ begin
     end;
   else
     new.minimum_narration_characters := case
-      when new.minimum_narration_characters between 5001 and 7500
+      when new.minimum_narration_characters between 5000 and 7500
         then new.minimum_narration_characters
       else 6000
     end;
