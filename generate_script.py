@@ -1466,7 +1466,7 @@ def main():
         )
 
     print(
-        f"Body target reached: {len(chr(10).join(completed))} characters.",
+        f"Body target reached: {len("\\n\\n".join(completed).strip())} characters.",
         flush=True,
     )
 
@@ -1521,7 +1521,7 @@ def main():
     write_generation_activity(
         "script_complete",
         section_number=len(completed),
-        message=f"Complete script saved with {len(completed)} accepted sections and {len(chr(10).join(completed)):,} narration characters.",
+        message=f"Complete script saved with {len(completed)} accepted sections and {len("\\n\\n".join(completed).strip()):,} narration characters.",
     )
 
 
