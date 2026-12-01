@@ -407,6 +407,21 @@ def proofread_title(title: str, context: str, *, enabled: bool = True) -> tuple[
     if not enabled:
         return original, {"status": "disabled", "attempts": 0, "issues": []}
 
+    configured = any((
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEYS"),
+        os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN"),
+        os.getenv("OPENROUTER_API_KEY"),
+        os.getenv("ZAI_API_KEY"),
+        os.getenv("GROQ_API_KEY"),
+    ))
+    if not configured:
+        return original, {
+            "status": "unavailable_no_text_provider",
+            "attempts": 0,
+            "issues": ["No connected text-review provider is available; exact metadata text is retained."],
+        }
+
     current = original
     issues: list[str] = []
     providers: list[str] = []
@@ -494,6 +509,7 @@ def generate_thumbnail(
     provider = "cloudflare_workers_ai"
     fallback_reason = None
     background = None
+    rejected_count = 0
     background_review: dict[str, Any] = {"status": "not_checked", "attempts": 0, "rejected_words": []}
 
     if not is_ocr_available():
@@ -537,6 +553,7 @@ def generate_thumbnail(
                 background_review = {
                     "status": "passed",
                     "attempts": attempt,
+                    "rejections_repaired": rejected_count,
                     "rejected_words": [],
                     "ocr_available": scan.get("available", False),
                 }
@@ -546,11 +563,13 @@ def generate_thumbnail(
                 )
                 break
 
+            rejected_count += 1
             found_words = [item["word"] for item in scan.get("words", [])]
             feedback = "visible text or pseudo-writing was detected (" + ", ".join(found_words[:8]) + ")"
             background_review = {
                 "status": "rejected_then_retried",
                 "attempts": attempt,
+                "rejections_repaired": rejected_count,
                 "rejected_words": found_words[:12],
                 "reason": "The thumbnail reviewer detected visible writing in an area that must be text-free.",
             }
@@ -571,6 +590,7 @@ def generate_thumbnail(
                 **background_review,
                 "status": "passed_with_text_free_fallback",
                 "attempts": MAX_BACKGROUND_REJECTIONS,
+                "rejections_repaired": rejected_count,
                 "reason": fallback_reason,
             }
             print(
