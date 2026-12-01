@@ -271,6 +271,19 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not another acronym"):
             apply_token_repair_response(draft, acronym_targets, '["USA"]')
 
+    def test_token_patch_rejects_a_full_sentence_in_place_of_one_token(self):
+        draft = "The US team won today."
+        targets = find_token_repair_targets(
+            draft,
+            ["an uppercase acronym or initialism was found"],
+        )
+        with self.assertRaisesRegex(ValueError, "phrase or sentence"):
+            apply_token_repair_response(
+                draft,
+                targets,
+                '["The United States team won today."]',
+            )
+
     def test_publication_token_is_masked_and_only_its_span_is_replaced(self):
         draft = "A short reference to BBC appeared in the supplied notes."
         targets = find_token_repair_targets(
