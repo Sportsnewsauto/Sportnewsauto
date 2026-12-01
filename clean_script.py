@@ -30,12 +30,23 @@ def main():
         with CONFIG_FILE.open("r", encoding="utf-8") as file:
             config = json.load(file)
 
-    minimum_required = int(config.get("minimum_narration_characters", MINIMUM_NARRATION_CHARACTERS))
+    target_narration = int(
+        config.get("minimum_narration_characters", MINIMUM_NARRATION_CHARACTERS)
+    )
+    minimum_required = int(
+        config.get("minimum_required_narration_characters") or target_narration
+    )
     maximum_allowed = int(config.get("maximum_narration_characters", 50000))
-    if not 5000 <= maximum_allowed <= 50000:
-        raise ValueError("maximum_narration_characters must be between 5000 and 50000.")
+    if not 5000 <= maximum_allowed <= 60000:
+        raise ValueError("maximum_narration_characters must be between 5000 and 60000.")
     if not 5000 <= minimum_required <= maximum_allowed:
-        raise ValueError("minimum_narration_characters must be between 5000 and the plan maximum.")
+        raise ValueError(
+            "minimum_required_narration_characters must be between 5000 and the workspace maximum."
+        )
+    if not minimum_required <= target_narration <= maximum_allowed:
+        raise ValueError(
+            "minimum_narration_characters must be a workspace target between the required floor and maximum."
+        )
 
     script_text = SCRIPT_FILE.read_text(encoding="utf-8")
 
@@ -203,6 +214,8 @@ def main():
             progress["completed_sections"] = len(sections)
             progress["current_narration_characters"] = actual_length
             progress["minimum_required_characters"] = minimum_required
+            progress["target_narration_characters"] = target_narration
+            progress["maximum_narration_characters"] = maximum_allowed
             temporary = progress_path.with_suffix(".tmp")
             temporary.write_text(
                 json.dumps(progress, ensure_ascii=False, indent=2),
@@ -214,7 +227,9 @@ def main():
     script_parts = [
         "EPISODE_SCRIPT_METADATA:",
         f"Podcast category: {os.getenv('PODCAST_CATEGORY', 'General')}",
-        f"Minimum narration characters: {minimum_required}",
+        f"Required minimum narration characters: {minimum_required}",
+        f"Workspace narration target: {target_narration}",
+        f"Maximum narration characters: {maximum_allowed}",
         f"Generated sections: {len(sections)}",
         "",
     ]
