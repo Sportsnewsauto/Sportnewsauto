@@ -103,7 +103,7 @@ class CleanScriptCheckpointTests(unittest.TestCase):
 
             original = ("A" * 3000) + ". " + ("B" * 6000)
             script_path.write_text(
-                "BEGIN_NARRATION\\n" + original + "\\nEND_NARRATION",
+                "BEGIN_NARRATION\n" + original + "\nEND_NARRATION",
                 encoding="utf-8",
             )
             story_path.write_text(json.dumps({"title": "Trimmed free plan story"}), encoding="utf-8")
@@ -113,11 +113,13 @@ class CleanScriptCheckpointTests(unittest.TestCase):
                 "maximum_narration_characters": 7500,
             }), encoding="utf-8")
 
-            with patch.object(clean_script, "SCRIPT_FILE", script_path), \\
-                 patch.object(clean_script, "NARRATION_FILE", narration_path), \\
-                 patch.object(clean_script, "OUTPUT_DIR", output), \\
-                 patch.object(clean_script, "CONFIG_FILE", config_path), \\
-                 patch.object(clean_script, "STORY_FILE", story_path):
+            with (
+                patch.object(clean_script, "SCRIPT_FILE", script_path),
+                patch.object(clean_script, "NARRATION_FILE", narration_path),
+                patch.object(clean_script, "OUTPUT_DIR", output),
+                patch.object(clean_script, "CONFIG_FILE", config_path),
+                patch.object(clean_script, "STORY_FILE", story_path),
+            ):
                 with self.assertRaisesRegex(RuntimeError, "At least 5000 are required"):
                     clean_script.main()
 
