@@ -968,6 +968,7 @@ def read_generation_checkpoint(
     sections: list[str] = []
     conclusion_completed = False
     checkpoint_valid = False
+    progress: dict[str, Any] = {}
     if progress_path.exists():
         try:
             progress = json.loads(progress_path.read_text(encoding="utf-8"))
