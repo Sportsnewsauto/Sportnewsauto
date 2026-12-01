@@ -1199,7 +1199,16 @@ def truncate_narration_to_sentence_boundary(text, maximum_characters):
     return candidate[:boundary].rstrip(" ,;:") + "."
 
 
-def save_progress(path, story, sections, conclusion_completed=False):
+def save_progress(
+    path,
+    story,
+    sections,
+    conclusion_completed=False,
+    *,
+    target_total=None,
+    minimum_total=None,
+    maximum_total=None,
+):
     narration = "\n\n".join(sections).strip()
 
     with path.open("w", encoding="utf-8") as file:
@@ -1208,7 +1217,9 @@ def save_progress(path, story, sections, conclusion_completed=False):
                 "headline": story.get("title", ""),
                 "completed_sections": len(sections),
                 "current_narration_characters": len(narration),
-                "minimum_required_characters": MINIMUM_TOTAL_CHARACTERS,
+                "minimum_required_characters": int(minimum_total or MINIMUM_TOTAL_CHARACTERS),
+                "target_narration_characters": int(target_total or MINIMUM_TOTAL_CHARACTERS),
+                "maximum_narration_characters": int(maximum_total or MAXIMUM_TOTAL_CHARACTERS),
                 "sections": sections,
                 "conclusion_completed": bool(conclusion_completed),
             },
@@ -1433,7 +1444,14 @@ def main():
             section[:1500] for section in completed[-3:]
         )[-3000:]
 
-        save_progress(progress_file, story, completed)
+        save_progress(
+            progress_file,
+            story,
+            completed,
+            target_total=target_total,
+            minimum_total=minimum_total,
+            maximum_total=maximum_total,
+        )
         write_generation_activity(
             "section_saved",
             section_number=len(completed),
@@ -1483,7 +1501,15 @@ def main():
         )
 
         completed.append(conclusion)
-        save_progress(progress_file, story, completed, conclusion_completed=True)
+        save_progress(
+            progress_file,
+            story,
+            completed,
+            conclusion_completed=True,
+            target_total=target_total,
+            minimum_total=minimum_total,
+            maximum_total=maximum_total,
+        )
 
     save_final_files(
         story,
