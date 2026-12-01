@@ -204,7 +204,7 @@ def generate_content_with_retry(
                     section_number=section_number,
                     attempt=section_attempt,
                     provider=label,
-                    message=f"Running {label} locally on this worker for {'script generation' if provider_role == 'generation' else 'targeted sentence repair'}.",
+                    message=f"Running {label} locally on this worker for {'script generation' if provider_role == 'generation' else 'targeted token repair'}.",
                 )
                 result = generate_local_model_content(
                     prompt,
@@ -217,7 +217,7 @@ def generate_content_with_retry(
                     section_number=section_number,
                     attempt=section_attempt,
                     provider=label,
-                    message=f"{label} returned a local {'draft' if provider_role == 'generation' else 'sentence repair'}; Podcasti is validating it.",
+                    message=f"{label} returned a local {'draft' if provider_role == 'generation' else 'token repair'}; Podcasti is validating it.",
                 )
                 print(f"{label} local inference succeeded.", flush=True)
                 return SimpleNamespace(text=result.text, provider=local_provider)
@@ -262,7 +262,7 @@ def generate_content_with_retry(
             ("openrouter", "OpenRouter free router", bool(openrouter_key)),
             ("zai", "Z.AI", bool(zai_key)),
         )
-        role_label = "sentence-repair"
+        role_label = "token-repair"
     all_provider_configuration = provider_configuration + fallback_provider_configuration
     configured_providers = [
         label for key, label, configured in provider_configuration
@@ -407,7 +407,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Google Gemini",
-                message=f"Google Gemini returned a sentence repair for section {section_number or '?'}; validating it.",
+                message=f"Google Gemini returned a token repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=response.text, provider="gemini")
         except Exception as exc:
@@ -466,7 +466,7 @@ def generate_content_with_retry(
                 provider="Cloudflare Workers AI",
                 message=f"Repairing failed token(s) in section {section_number or '?'} with Cloudflare Workers AI.",
             )
-            print("Trying Cloudflare Workers AI Gemma 4 26B A4B sentence repair.", flush=True)
+            print("Trying Cloudflare Workers AI Gemma 4 26B A4B token repair.", flush=True)
             result = generate_cloudflare_workers_ai_content(
                 prompt,
                 cloudflare_token,
@@ -479,7 +479,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Cloudflare Workers AI",
-                message=f"Cloudflare Workers AI returned a sentence repair for section {section_number or '?'}; validating it.",
+                message=f"Cloudflare Workers AI returned a token repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="cloudflare_ai")
         except Exception as exc:
@@ -528,7 +528,7 @@ def generate_content_with_retry(
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 
     # The following open-weight providers may also repair failed tokens.
-    # The repair prompt contains only the flagged sentence(s), never the
+    # The repair prompt contains only the flagged token(s), never the
     # accepted narration surrounding them.
     if provider_role == "repair" and nvidia_nim_key and provider_enabled_for_run("nvidia_nim") and "nvidia_nim" not in excluded_providers:
         try:
@@ -556,8 +556,8 @@ def generate_content_with_retry(
         except Exception as exc:
             disable_provider_for_run("nvidia_nim")
             last_provider_error = exc
-            last_provider_name = "NVIDIA NIM sentence repair"
-            print(f"NVIDIA NIM sentence repair unavailable ({type(exc).__name__}); moving to OpenRouter.", flush=True)
+            last_provider_name = "NVIDIA NIM token repair"
+            print(f"NVIDIA NIM token repair unavailable ({type(exc).__name__}); moving to OpenRouter.", flush=True)
 
     if provider_role == "repair" and openrouter_key and provider_enabled_for_run("openrouter") and "openrouter" not in excluded_providers:
         try:
@@ -580,8 +580,8 @@ def generate_content_with_retry(
         except Exception as exc:
             disable_provider_for_run("openrouter")
             last_provider_error = exc
-            last_provider_name = "OpenRouter sentence repair"
-            print(f"OpenRouter sentence repair unavailable ({type(exc).__name__}); moving to Z.AI.", flush=True)
+            last_provider_name = "OpenRouter token repair"
+            print(f"OpenRouter token repair unavailable ({type(exc).__name__}); moving to Z.AI.", flush=True)
 
     if provider_role == "repair" and zai_key and provider_enabled_for_run("zai") and "zai" not in excluded_providers:
         try:
@@ -604,8 +604,8 @@ def generate_content_with_retry(
         except Exception as exc:
             disable_provider_for_run("zai")
             last_provider_error = exc
-            last_provider_name = "Z.AI sentence repair"
-            print(f"Z.AI sentence repair unavailable ({type(exc).__name__}).", flush=True)
+            last_provider_name = "Z.AI token repair"
+            print(f"Z.AI token repair unavailable ({type(exc).__name__}).", flush=True)
 
     # NVIDIA NIM is the additional open-weight script generator. It is fixed
     # to a provider-listed free prototype model; no paid model is selected.
@@ -1132,7 +1132,7 @@ def generate_section(
         )
         if provider_name:
             # A draft that fails content validation is not evidence that the API
-            # service is unavailable. Skip it only for this sentence-repair cycle;
+            # service is unavailable. Skip it only for this token-repair cycle;
             # let it generate the next section if its API remains healthy.
             repair_providers_tried.add(str(provider_name).strip().casefold())
             print(
