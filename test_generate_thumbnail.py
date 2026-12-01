@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -114,6 +115,7 @@ class GenerateThumbnailTests(unittest.TestCase):
             self.assertEqual(result["review"]["background_text"]["rejections_repaired"], 3)
             self.assertTrue(output.exists())
 
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test-proofreader-key"}, clear=False)
     @patch("generate_thumbnail._call_title_proofreader", side_effect=[
         (json.dumps({"approved": False, "corrected_title": "The Climate Crisis", "issues": ["Corrected a typo."]}), "gemini"),
         (json.dumps({"approved": True, "corrected_title": "The Climate Crisis", "issues": []}), "gemini"),
@@ -127,6 +129,7 @@ class GenerateThumbnailTests(unittest.TestCase):
         self.assertEqual(review["attempts"], 2)
         self.assertEqual(proofreader.call_count, 2)
 
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test-proofreader-key"}, clear=False)
     @patch("generate_thumbnail._call_title_proofreader", return_value=(
         json.dumps({"approved": True, "corrected_title": "The Entirely Different Story", "issues": []}),
         "gemini",
