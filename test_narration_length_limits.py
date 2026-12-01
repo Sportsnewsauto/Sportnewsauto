@@ -72,7 +72,7 @@ class NarrationLengthLimitTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no complete sentence"):
             generate_script.truncate_narration_to_sentence_boundary(
                 "A very long sentence without an early stop.",
-                8,
+                6,
             )
 
     def test_generate_section_respects_its_per_section_character_budget(self):
