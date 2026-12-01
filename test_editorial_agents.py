@@ -105,19 +105,21 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
                 "published_at": "2026-12-01",
             }), encoding="utf-8")
 
-            with patch.object(editorial_agents, "STORY_FILE", story_path), \\
-                 patch.object(editorial_agents, "OUTPUT_DIR", output_dir), \\
-                 patch.object(editorial_agents, "_agent_enabled", return_value=True), \\
-                 patch.object(editorial_agents, "load_publication_terms", return_value=[]), \\
-                 patch.object(editorial_agents, "_review_provider_is_available", return_value=True), \\
-                 patch.object(
+            with (
+                patch.object(editorial_agents, "STORY_FILE", story_path),
+                patch.object(editorial_agents, "OUTPUT_DIR", output_dir),
+                patch.object(editorial_agents, "_agent_enabled", return_value=True),
+                patch.object(editorial_agents, "load_publication_terms", return_value=[]),
+                patch.object(editorial_agents, "_review_provider_is_available", return_value=True),
+                patch.object(
                     editorial_agents,
                     "_call_reviewer",
                     side_effect=[
                         "not valid JSON",
                         json.dumps({"brief": "A concise source-grounded planning brief."}),
                     ],
-                 ) as reviewer:
+                ) as reviewer,
+            ):
                 editorial_agents.run_topic_researcher()
 
             saved = json.loads(story_path.read_text(encoding="utf-8"))
