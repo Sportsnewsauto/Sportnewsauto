@@ -197,7 +197,7 @@ def _load_model(provider: str):
     _close_loaded_model()
     available = available_memory_mb()
     minimum = int(spec["minimum_available_memory_mb"])
-    if available and available < minimum:
+    if available <= 0 or available < minimum:
         raise RuntimeError(
             f"{spec['label']} was skipped because the runner has only "
             f"{available} MB available; it requires approximately {minimum} MB."
@@ -249,8 +249,11 @@ def generate_local_model_content(
         raise ValueError("A non-empty prompt is required for local generation.")
 
     model = _load_model(provider)
+    # Qwen 3 defaults to emitting a separate reasoning stream. Podcasti needs
+    # only the requested deliverable, so explicitly select its non-thinking mode.
+    model_prompt = ("/no_think\n" if provider.startswith("local_qwen3_") else "") + prompt
     result = model.create_chat_completion(
-        messages=[{"role": "user", "content": prompt}],
+        messages=[{"role": "user", "content": model_prompt}],
         temperature=temperature,
         top_p=0.9,
         max_tokens=max(1, int(max_tokens)),
