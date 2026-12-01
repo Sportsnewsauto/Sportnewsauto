@@ -443,6 +443,7 @@ def generate_gemini_content(
     max_output_tokens: int = 3500,
     response_mime_type: str | None = None,
     max_attempts_per_key: int = 2,
+    key_number_offset: int = 0,
 ):
     """Try Gemini keys in order, rotating on quota, authentication, and key-specific failures."""
     from google import genai
@@ -453,7 +454,7 @@ def generate_gemini_content(
         raise RuntimeError("No Gemini API keys are configured.")
 
     last_error: BaseException | None = None
-    for key_number, api_key in enumerate(keys, start=1):
+    for key_number, api_key in enumerate(keys, start=1 + max(0, int(key_number_offset))):
         try:
             client = genai.Client(
                 api_key=api_key,
