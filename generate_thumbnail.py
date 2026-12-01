@@ -470,6 +470,9 @@ def proofread_title(title: str, context: str, *, enabled: bool = True) -> tuple[
                 )
                 if provider:
                     excluded_providers.add(provider)
+                if provider_pool and excluded_providers.issuperset(provider_pool):
+                    excluded_providers.clear()
+                    time.sleep(2)
                 continue
 
             current = candidate
