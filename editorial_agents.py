@@ -113,9 +113,8 @@ def _review_provider_is_available() -> bool:
 
 
 def _call_reviewer(prompt: str, attempt: int) -> str:
-    # Prefer alternating Gemini and Cloudflare when both are genuinely available.
-    # If Cloudflare has already hit a quota/credential/model error, keep Gemini
-    # available instead of excluding the only working reviewer on every even round.
+    # Prefer alternating Gemini and Cloudflare when both are configured, but a
+    # failed alternate must never strand the review when Gemini is still healthy.
     gemini_keys = parse_gemini_api_keys(
         os.getenv("GEMINI_API_KEY"),
         os.getenv("GEMINI_API_KEYS"),
@@ -127,13 +126,32 @@ def _call_reviewer(prompt: str, attempt: int) -> str:
         and provider_enabled_for_run("cloudflare_ai")
     )
     excluded = {"gemini"} if attempt % 2 == 0 and gemini_ready and cloudflare_ready else set()
-    response = generate_content_with_retry(
-        None,
-        prompt,
-        section_attempt=attempt,
-        excluded_providers=excluded,
-        provider_role="repair",
-    )
+    try:
+        response = generate_content_with_retry(
+            None,
+            prompt,
+            section_attempt=attempt,
+            excluded_providers=excluded,
+            provider_role="repair",
+        )
+    except Exception as exc:
+        # On an even round, Cloudflare is preferred by excluding Gemini. If
+        # Cloudflare is down, retry the same corrective prompt with the normal
+        # Gemini -> Cloudflare chain instead of failing the whole editorial stage.
+        if not excluded or not gemini_ready or not provider_enabled_for_run("gemini"):
+            raise
+        print(
+            f"Alternate repair provider failed ({type(exc).__name__}); retrying this "
+            "review round with Gemini as the fallback.",
+            flush=True,
+        )
+        response = generate_content_with_retry(
+            None,
+            prompt,
+            section_attempt=attempt,
+            excluded_providers=set(),
+            provider_role="repair",
+        )
     value = getattr(response, "text", None)
     if not isinstance(value, str) or not value.strip():
         raise RuntimeError("Editorial reviewer returned an empty response.")
@@ -607,6 +625,10 @@ RETURN JSON ONLY
         feedback = [str(item)[:500] for item in raw_issues[:20] if isinstance(item, str)] if isinstance(raw_issues, list) else []
         if isinstance(result.get("metadata"), dict):
             metadata = _normalize_metadata(result["metadata"], metadata)
+            # Preserve every usable revision before the next provider call. The
+            # worker copies this file into the durable job payload if a later
+            # review request fails, so a retry resumes from the latest candidate.
+            _write_json(METADATA_FILE, metadata)
         problems = _validate_metadata(metadata, terms)
         decision = str(result.get("decision") or "").strip().casefold()
         if decision in {"approved", "approve", "passed", "pass"} and not feedback and not problems:
