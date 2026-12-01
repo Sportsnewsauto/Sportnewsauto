@@ -88,7 +88,7 @@ class CredentialIsolationTests(unittest.TestCase):
                 ad_slots=[],
             )
 
-            self.assertEqual(env["PODCAST_NAME"], "My Podcast")
+            self.assertEqual(env["PODCAST_NAME"], "Podcasti")
             self.assertEqual(env["PODCAST_CATEGORY"], "General")
 
     def test_admin_only_kokoro_voices_are_blocked_for_customer_workspaces(self):
