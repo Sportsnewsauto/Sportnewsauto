@@ -58,6 +58,69 @@ class CleanScriptCheckpointTests(unittest.TestCase):
         self.assertEqual(progress["maximum_narration_characters"], 60000)
         self.assertTrue(progress["conclusion_completed"])
 
+    def test_cleaner_accepts_pro_plan_floor_target_and_maximum(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output" / "episode"
+            output.mkdir(parents=True)
+            script_path = output / "script.md"
+            narration_path = output / "narration.txt"
+            story_path = root / "output" / "selected_story.json"
+            config_path = root / "config.json"
+
+            original = ("A grounded sentence. " * 1000).strip()
+            script_path.write_text(
+                "BEGIN_NARRATION\n" + original + "\nEND_NARRATION",
+                encoding="utf-8",
+            )
+            story_path.write_text(json.dumps({"title": "Pro plan story"}), encoding="utf-8")
+            config_path.write_text(json.dumps({
+                "minimum_narration_characters": 20000,
+                "minimum_required_narration_characters": 15000,
+                "maximum_narration_characters": 25000,
+            }), encoding="utf-8")
+
+            with patch.object(clean_script, "SCRIPT_FILE", script_path), \
+                 patch.object(clean_script, "NARRATION_FILE", narration_path), \
+                 patch.object(clean_script, "OUTPUT_DIR", output), \
+                 patch.object(clean_script, "CONFIG_FILE", config_path), \
+                 patch.object(clean_script, "STORY_FILE", story_path):
+                clean_script.main()
+
+            narration = narration_path.read_text(encoding="utf-8")
+            self.assertGreaterEqual(len(narration), 15000)
+            self.assertLessEqual(len(narration), 25000)
+
+    def test_cleaner_rejects_trimmed_script_that_falls_below_required_floor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output" / "episode"
+            output.mkdir(parents=True)
+            script_path = output / "script.md"
+            narration_path = output / "narration.txt"
+            story_path = root / "output" / "selected_story.json"
+            config_path = root / "config.json"
+
+            original = ("A short sentence. " * 500)
+            script_path.write_text(
+                "BEGIN_NARRATION\n" + original + "\nEND_NARRATION",
+                encoding="utf-8",
+            )
+            story_path.write_text(json.dumps({"title": "Trimmed free plan story"}), encoding="utf-8")
+            config_path.write_text(json.dumps({
+                "minimum_narration_characters": 7500,
+                "minimum_required_narration_characters": 7500,
+                "maximum_narration_characters": 7500,
+            }), encoding="utf-8")
+
+            with patch.object(clean_script, "SCRIPT_FILE", script_path), \
+                 patch.object(clean_script, "NARRATION_FILE", narration_path), \
+                 patch.object(clean_script, "OUTPUT_DIR", output), \
+                 patch.object(clean_script, "CONFIG_FILE", config_path), \
+                 patch.object(clean_script, "STORY_FILE", story_path):
+                with self.assertRaisesRegex(RuntimeError, "At least 7500 are required"):
+                    clean_script.main()
+
     def test_cleaner_rejects_a_workspace_maximum_above_sixty_thousand(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
