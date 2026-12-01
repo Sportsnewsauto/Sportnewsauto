@@ -65,7 +65,7 @@ class LocalModelFallbackTests(unittest.TestCase):
                  patch.dict("sys.modules", {"llama_cpp": self._fake_llama_module()}):
                 def write_fake_model(provider, target):
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"x" * local.LOCAL_PROVIDER_MODELS[provider]["minimum_bytes"])
+                    target.write_bytes(b"model")
                     return target
                 download.side_effect = write_fake_model
 
@@ -96,7 +96,7 @@ class LocalModelFallbackTests(unittest.TestCase):
                  patch.dict("sys.modules", {"llama_cpp": self._fake_llama_module()}):
                 def write_fake_model(provider, target):
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"x" * local.LOCAL_PROVIDER_MODELS[provider]["minimum_bytes"])
+                    target.write_bytes(b"model")
                     return target
                 download.side_effect = write_fake_model
 
