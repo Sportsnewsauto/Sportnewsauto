@@ -124,7 +124,8 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             self.assertEqual(saved["editorial_research_brief"], "A concise source-grounded planning brief.")
             self.assertEqual(saved["editorial_research_supported_points"], [])
             self.assertEqual(saved["editorial_research_unknowns"], [])
-            self.assertEqual(saved["editorial_research_research_questions"], [])
+            self.assertEqual(saved["editorial_research_questions"], [])
+            self.assertNotIn("editorial_research_research_questions", saved)
             second_prompt = reviewer.call_args_list[1].args[0]
             self.assertIn("CORRECTION REQUIRED", second_prompt)
             self.assertIn("ValueError", second_prompt)
