@@ -5,3 +5,4 @@ soundfile
 requests>=2.31.0
 Pillow
 preshed==3.0.13
+pytesseract>=0.3.10
