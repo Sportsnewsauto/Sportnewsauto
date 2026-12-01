@@ -1,0 +1,99 @@
+import json
+import os
+import re
+import unittest
+from unittest.mock import patch
+
+import editorial_agents
+
+
+class EditorialAgentRuntimeTests(unittest.TestCase):
+    def test_per_episode_setting_runs_on_scheduled_job(self):
+        settings = {
+            "topic_researcher": {"enabled": True, "run_frequency": "per_episode"}
+        }
+        with patch.dict(os.environ, {
+            "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON": json.dumps(settings),
+            "PODCASTI_JOB_SOURCE": "workspace_schedule",
+        }, clear=False):
+            self.assertTrue(editorial_agents._agent_enabled("topic_researcher"))
+
+    def test_manual_only_setting_does_not_run_on_scheduled_job(self):
+        settings = {
+            "script_editor": {"enabled": True, "run_frequency": "manual"}
+        }
+        with patch.dict(os.environ, {
+            "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON": json.dumps(settings),
+            "PODCASTI_JOB_SOURCE": "workspace_schedule",
+        }, clear=False):
+            self.assertFalse(editorial_agents._agent_enabled("script_editor"))
+
+    def test_manual_only_setting_runs_on_manual_job(self):
+        settings = {
+            "script_editor": {"enabled": True, "run_frequency": "manual"}
+        }
+        with patch.dict(os.environ, {
+            "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON": json.dumps(settings),
+            "PODCASTI_JOB_SOURCE": "manual",
+        }, clear=False):
+            self.assertTrue(editorial_agents._agent_enabled("script_editor"))
+
+    def test_disabled_agent_is_skipped(self):
+        settings = {
+            "evidence_checker": {"enabled": False, "run_frequency": "per_episode"}
+        }
+        with patch.dict(os.environ, {
+            "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON": json.dumps(settings),
+            "PODCASTI_JOB_SOURCE": "manual",
+        }, clear=False):
+            self.assertFalse(editorial_agents._agent_enabled("evidence_checker"))
+
+    def test_sentence_repair_changes_only_one_exact_unique_sentence(self):
+        original = "The club scored 123 goals."
+        sections = [f"First paragraph. {original}", "Second section remains unchanged."]
+        updated, applied = editorial_agents._apply_sentence_replacements(
+            sections,
+            [{"original": original, "replacement": "The club scored one hundred and twenty-three goals."}],
+        )
+        self.assertEqual(applied, 1)
+        self.assertIn("one hundred and twenty-three", updated[0])
+        self.assertEqual(updated[1], sections[1])
+
+    def test_sentence_repair_rejects_ambiguous_or_non_exact_text(self):
+        sentence = "The match ended after 90 minutes."
+        sections = [sentence, sentence]
+        updated, applied = editorial_agents._apply_sentence_replacements(
+            sections,
+            [{"original": sentence, "replacement": "The match ended after ninety minutes."}],
+        )
+        self.assertEqual(applied, 0)
+        self.assertEqual(updated, sections)
+
+    def test_review_rejection_is_repaired_then_re_reviewed_until_approved(self):
+        before = "The club scored 123 goals."
+        after = "The club scored one hundred and twenty-three goals."
+        responses = [
+            json.dumps({
+                "decision": "revision_required",
+                "issues": ["Numeric digits are not TTS-safe."],
+                "replacements": [{"original": before, "replacement": after}],
+            }),
+            json.dumps({"decision": "approved", "issues": [], "replacements": []}),
+        ]
+        progress = {"conclusion_completed": True}
+        story = {"title": "A football story"}
+        with patch.object(editorial_agents, "_call_reviewer", side_effect=responses) as reviewer, \
+             patch.object(editorial_agents, "_save_narration"):
+            result = editorial_agents._review_script_with_agent(
+                "script_editor",
+                story,
+                [before],
+                progress,
+                [],
+            )
+        self.assertEqual(result, [after])
+        self.assertEqual(reviewer.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
