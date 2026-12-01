@@ -3,19 +3,35 @@
 import { useEffect, useState } from "react";
 
 type Frequency = "manual" | "daily" | "weekly";
+type SpreakerAccessMode = "read_only" | "approval_required";
+type SpreakerAgentConfig = {
+  access_mode: SpreakerAccessMode;
+  allow_show_metadata_edits: boolean;
+  allow_episode_metadata_edits: boolean;
+  allow_draft_creation: boolean;
+};
 type AgentKey =
   | "growth_analyst"
   | "trend_scout"
   | "fact_checker"
   | "social_promoter"
   | "directory_manager"
-  | "operations_monitor";
+  | "operations_monitor"
+  | "spreaker_account_manager";
 
 type AgentSetting = {
   agent_key: AgentKey;
   enabled: boolean;
   run_frequency: Frequency;
+  config?: SpreakerAgentConfig | Record<string, never>;
   updated_at?: string | null;
+};
+
+const DEFAULT_SPREAKER_CONFIG: SpreakerAgentConfig = {
+  access_mode: "approval_required",
+  allow_show_metadata_edits: true,
+  allow_episode_metadata_edits: true,
+  allow_draft_creation: false,
 };
 
 const CATALOG: Array<{
@@ -74,6 +90,14 @@ const CATALOG: Array<{
     inputs: "This account's Podcasti jobs, episodes and RSS configuration",
     outcome: "Operational alerts and recommended recovery steps",
   },
+  {
+    agent_key: "spreaker_account_manager",
+    icon: "◉",
+    name: "Spreaker Account Manager",
+    description: "Maintains this workspace's Spreaker show and episode information using only Spreaker's documented API.",
+    inputs: "This account's encrypted Spreaker OAuth connection and verified Show ID",
+    outcome: "Account health checks, metadata proposals and approved draft creation",
+  },
 ];
 
 function defaultSettings(): AgentSetting[] {
@@ -81,6 +105,9 @@ function defaultSettings(): AgentSetting[] {
     agent_key: agent.agent_key,
     enabled: false,
     run_frequency: agent.agent_key === "trend_scout" ? "daily" : "weekly",
+    ...(agent.agent_key === "spreaker_account_manager"
+      ? { config: { ...DEFAULT_SPREAKER_CONFIG } }
+      : {}),
   }));
 }
 
@@ -119,6 +146,20 @@ export default function AgentsManager() {
     ));
     setHasChanges(true);
     setNotice("");
+  }
+
+  function updateSpreakerConfig(patch: Partial<SpreakerAgentConfig>) {
+    const current = agents.find((agent) => agent.agent_key === "spreaker_account_manager");
+    const config = current?.config && "access_mode" in current.config
+      ? current.config as SpreakerAgentConfig
+      : DEFAULT_SPREAKER_CONFIG;
+    const next = { ...config, ...patch };
+    if (next.access_mode === "read_only") {
+      next.allow_show_metadata_edits = false;
+      next.allow_episode_metadata_edits = false;
+      next.allow_draft_creation = false;
+    }
+    updateAgent("spreaker_account_manager", { config: next });
   }
 
   async function save() {
@@ -165,7 +206,7 @@ export default function AgentsManager() {
         <strong>{executionReady ? "Agent runtime connected" : "Agent configuration stage"}</strong>
         <p>{executionReady
           ? "Agent preferences are saved. Scheduled and manual agent execution is available."
-          : "This release saves account-specific agent preferences and access controls. The background agent runner is not connected yet, so enabling an agent here does not start research, submit directories or publish social posts. Those actions will be wired to a separate workflow before agents are run."}</p>
+          : "This release saves account-specific agent preferences and access controls. The background agent runner is not connected yet, so enabling an agent here does not start research, manage Spreaker, submit directories or publish social posts. Those actions will be wired to a separate workflow before agents are run."}</p>
       </div>
 
       <div className="agent-catalog">
@@ -174,7 +215,14 @@ export default function AgentsManager() {
             agent_key: definition.agent_key,
             enabled: false,
             run_frequency: "weekly" as Frequency,
+            ...(definition.agent_key === "spreaker_account_manager"
+              ? { config: { ...DEFAULT_SPREAKER_CONFIG } }
+              : {}),
           };
+          const spreakerConfig = setting.agent_key === "spreaker_account_manager" &&
+            setting.config && "access_mode" in setting.config
+            ? setting.config as SpreakerAgentConfig
+            : DEFAULT_SPREAKER_CONFIG;
           return (
             <article className="agent-card" key={definition.agent_key}>
               <div className="agent-card-head">
@@ -199,6 +247,56 @@ export default function AgentsManager() {
                 <small>OUTPUT</small>
                 <span>{definition.outcome}</span>
               </div>
+              {definition.agent_key === "spreaker_account_manager" && (
+                <div className="agent-spreaker-policy">
+                  <strong>Spreaker permissions</strong>
+                  <label className="agent-frequency">
+                    Access mode
+                    <select
+                      value={spreakerConfig.access_mode}
+                      disabled={loading || saving}
+                      onChange={(event) => updateSpreakerConfig({ access_mode: event.target.value as SpreakerAccessMode })}
+                    >
+                      <option value="read_only">Read-only checks</option>
+                      <option value="approval_required">Prepare changes for my approval</option>
+                    </select>
+                  </label>
+                  <label className="agent-permission-toggle">
+                    <input
+                      type="checkbox"
+                      checked={spreakerConfig.allow_show_metadata_edits}
+                      disabled={loading || saving || spreakerConfig.access_mode === "read_only"}
+                      onChange={(event) => updateSpreakerConfig({ allow_show_metadata_edits: event.target.checked })}
+                    />
+                    <span>Propose show metadata changes (title, description, category and artwork)</span>
+                  </label>
+                  <label className="agent-permission-toggle">
+                    <input
+                      type="checkbox"
+                      checked={spreakerConfig.allow_episode_metadata_edits}
+                      disabled={loading || saving || spreakerConfig.access_mode === "read_only"}
+                      onChange={(event) => updateSpreakerConfig({ allow_episode_metadata_edits: event.target.checked })}
+                    />
+                    <span>Propose episode metadata changes (title, description, tags and visibility)</span>
+                  </label>
+                  <label className="agent-permission-toggle">
+                    <input
+                      type="checkbox"
+                      checked={spreakerConfig.allow_draft_creation}
+                      disabled={loading || saving || spreakerConfig.access_mode === "read_only"}
+                      onChange={(event) => updateSpreakerConfig({ allow_draft_creation: event.target.checked })}
+                    />
+                    <span>Allow creation of Spreaker drafts after my approval</span>
+                  </label>
+                  <p className="agent-policy-footnote">
+                    Every write requires your approval. Agents cannot delete shows or episodes, change account ownership, generate artificial plays or downloads, or automate Spreaker's website. Directory distribution is prepared for you where Spreaker requires action in its own portal.
+                  </p>
+                  <p className="agent-policy-footnote">
+                    For Spreaker Ad Exchange shows, the agent must block ad insertion that exceeds Spreaker's stated 25% ad-duration limit and must never use paid-to-download or artificial traffic.
+                  </p>
+                </div>
+              )}
+
               <label className="agent-frequency">
                 Run preference
                 <select
