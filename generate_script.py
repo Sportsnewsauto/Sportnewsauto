@@ -1448,6 +1448,7 @@ def main():
             progress_file,
             story,
             completed,
+            conclusion_completed=conclusion_completed,
             target_total=target_total,
             minimum_total=minimum_total,
             maximum_total=maximum_total,
