@@ -32,6 +32,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from ai_provider_fallback import parse_gemini_api_keys
 from local_model_fallback import local_model_runtime_enabled
 from news_story_policy import promotional_story_reason
+from podcast_description import ensure_podcast_name_reference
 
 
 ROOT = Path(__file__).resolve().parent
@@ -903,6 +904,26 @@ def build_editorial_agent_process_env(base_env: dict[str, str]) -> dict[str, str
     return {key: value for key, value in base_env.items() if key in allowed}
 
 
+def normalize_workspace_metadata_identity(
+    metadata: dict[str, Any],
+    podcast_name: str,
+) -> dict[str, Any]:
+    """Enforce the selected workspace show name on generated or restored metadata."""
+    normalized = dict(metadata)
+    description = str(normalized.get("description") or "").strip()
+    description = re.sub(
+        r"^\s*contains\s+ai[^\r\n]*(?:\r?\n|$)",
+        "",
+        description,
+        count=1,
+        flags=re.IGNORECASE,
+    ).strip()
+    if description:
+        branded = ensure_podcast_name_reference(description, podcast_name)
+        normalized["description"] = "contains AI\n\n" + branded
+    return normalized
+
+
 def run_editorial_agent_stage(
     stage: str,
     db: SupabaseRest,
@@ -921,7 +942,11 @@ def run_editorial_agent_stage(
     metadata_text_path = workdir / "output" / "episode" / "youtube_metadata.txt"
     if stage in completed:
         if stage == "metadata" and isinstance(job_payload.get("editorial_metadata"), dict):
-            metadata = job_payload["editorial_metadata"]
+            metadata = normalize_workspace_metadata_identity(
+                job_payload["editorial_metadata"],
+                str(env.get("PODCAST_NAME") or "Podcasti"),
+            )
+            job_payload["editorial_metadata"] = metadata
             metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
             metadata_text_path.write_text(
                 "YOUTUBE TITLE\n" + str(metadata.get("title") or "")
@@ -933,7 +958,11 @@ def run_editorial_agent_stage(
         return
 
     if stage == "metadata" and isinstance(job_payload.get("editorial_metadata"), dict):
-        metadata = job_payload["editorial_metadata"]
+        metadata = normalize_workspace_metadata_identity(
+            job_payload["editorial_metadata"],
+            str(env.get("PODCAST_NAME") or "Podcasti"),
+        )
+        job_payload["editorial_metadata"] = metadata
         metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
     story_path = workdir / "output" / "selected_story.json"
@@ -975,6 +1004,14 @@ def run_editorial_agent_stage(
             try:
                 candidate = json.loads(metadata_path.read_text(encoding="utf-8"))
                 if isinstance(candidate, dict):
+                    candidate = normalize_workspace_metadata_identity(
+                        candidate,
+                        str(env.get("PODCAST_NAME") or "Podcasti"),
+                    )
+                    metadata_path.write_text(
+                        json.dumps(candidate, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
                     job_payload["editorial_metadata"] = candidate
                     db.patch(
                         "publishing_jobs",
@@ -997,7 +1034,21 @@ def run_editorial_agent_stage(
     if stage == "metadata":
         if not metadata_path.exists():
             raise RuntimeError("Metadata Editor exited without saving reviewed metadata.")
-        job_payload["editorial_metadata"] = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            raise RuntimeError("Metadata Editor saved an invalid metadata object.")
+        metadata = normalize_workspace_metadata_identity(
+            metadata,
+            str(env.get("PODCAST_NAME") or "Podcasti"),
+        )
+        job_payload["editorial_metadata"] = metadata
+        metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+        metadata_text_path.write_text(
+            "YOUTUBE TITLE\n" + str(metadata.get("title") or "")
+            + "\n\nYOUTUBE DESCRIPTION\n" + str(metadata.get("description") or "")
+            + "\n\nYOUTUBE TAGS\n" + ", ".join(metadata.get("tags") or []) + "\n",
+            encoding="utf-8",
+        )
 
     completed = list(completed)
     completed.append(stage)
