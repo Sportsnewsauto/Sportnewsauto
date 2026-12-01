@@ -230,7 +230,7 @@ def is_permanent_error(exc):
 
 
 def generate_metadata(client, prompt, publication_terms=None):
-    """Generate metadata with bounded Groq -> Gemini -> OpenRouter -> Cloudflare -> Z.AI fallback."""
+    """Generate metadata with hosted NVIDIA and local Qwen/Gemma fallbacks."""
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_keys = parse_gemini_api_keys(
         os.getenv("GEMINI_API_KEY"),
@@ -404,7 +404,7 @@ def generate_metadata(client, prompt, publication_terms=None):
     if openrouter_key and provider_enabled_for_run("openrouter"):
         try:
             print(
-                "Trying OpenRouter's free Nemotron fallback for metadata.",
+                "Trying OpenRouter's dynamic free-model router for metadata.",
                 flush=True,
             )
             metadata = generate_validated_metadata_with_repair(
