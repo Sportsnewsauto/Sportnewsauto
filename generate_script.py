@@ -163,8 +163,12 @@ def generate_content_with_retry(
     section_number=None,
     section_attempt=None,
     excluded_providers: set[str] | None = None,
+    provider_role: str = "generation",
 ):
-    """Use Groq, Gemini, OpenRouter, Cloudflare Workers AI, then Z.AI."""
+    """Use generation models for drafts and dedicated repair models for corrections."""
+    provider_role = str(provider_role or "generation").strip().casefold()
+    if provider_role not in {"generation", "repair"}:
+        raise ValueError("provider_role must be 'generation' or 'repair'.")
     groq_key = os.getenv("GROQ_API_KEY")
     gemini_keys = parse_gemini_api_keys(
         os.getenv("GEMINI_API_KEY"),
@@ -181,13 +185,19 @@ def generate_content_with_retry(
     }
     last_provider_error = None
     last_provider_name = None
-    provider_configuration = (
-        ("groq", "Groq", bool(groq_key)),
-        ("gemini", "Gemini", bool(gemini_keys)),
-        ("openrouter", "OpenRouter", bool(openrouter_key)),
-        ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
-        ("zai", "Z.AI", bool(zai_key)),
-    )
+    if provider_role == "generation":
+        provider_configuration = (
+            ("groq", "Groq", bool(groq_key)),
+            ("openrouter", "OpenRouter", bool(openrouter_key)),
+            ("zai", "Z.AI", bool(zai_key)),
+        )
+        role_label = "script-generation"
+    else:
+        provider_configuration = (
+            ("gemini", "Gemini", bool(gemini_keys)),
+            ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
+        )
+        role_label = "sentence-repair"
     configured_providers = [
         label for key, label, configured in provider_configuration
         if configured and provider_enabled_for_run(key) and key not in excluded_providers
@@ -201,7 +211,7 @@ def generate_content_with_retry(
         if configured and provider_enabled_for_run(key) and key in excluded_providers
     ]
     print(
-        "Configured AI providers for this script section: "
+        f"Configured AI providers for {role_label}: "
         + (" -> ".join(configured_providers) if configured_providers else "none"),
         flush=True,
     )
@@ -213,12 +223,12 @@ def generate_content_with_retry(
         )
     if unavailable_providers:
         print(
-            "Temporarily unavailable for this generation process after a provider "
+            f"Temporarily unavailable for this {role_label} process after a provider "
             "service, credential, or quota failure: " + ", ".join(unavailable_providers),
             flush=True,
         )
 
-    if groq_key and provider_enabled_for_run("groq") and "groq" not in excluded_providers:
+    if provider_role == "generation" and groq_key and provider_enabled_for_run("groq") and "groq" not in excluded_providers:
         groq_model = os.getenv("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
         for attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
             try:
@@ -264,7 +274,7 @@ def generate_content_with_retry(
                     disable_provider_for_run("groq")
                     print(
                         f"Groq rate/quota limit detected ({type(exc).__name__}); "
-                        "skipping remaining Groq retries and switching to Gemini.",
+                        "skipping remaining Groq retries and switching to OpenRouter.",
                         flush=True,
                     )
                     break
@@ -294,14 +304,14 @@ def generate_content_with_retry(
                 )
                 time.sleep(delay)
 
-    if gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
-        print(f"Trying Gemini with {len(gemini_keys)} saved key(s).", flush=True)
+    if provider_role == "repair" and gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
+        print(f"Trying Gemini sentence repair with {len(gemini_keys)} saved key(s).", flush=True)
         write_generation_activity(
             "provider_request",
             section_number=section_number,
             attempt=section_attempt,
             provider="Google Gemini",
-            message=f"Generating section {section_number or '?'} with Google Gemini.",
+            message=f"Repairing failed sentence(s) in section {section_number or '?'} with Google Gemini.",
         )
         try:
             response = generate_gemini_content(
@@ -313,7 +323,7 @@ def generate_content_with_retry(
                 max_attempts_per_key=1,
             )
             print(
-                f"Gemini generation succeeded using backup key slot {response.key_number}.",
+                f"Gemini sentence repair succeeded using saved key slot {response.key_number}.",
                 flush=True,
             )
             write_generation_activity(
@@ -321,7 +331,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Google Gemini",
-                message=f"Google Gemini returned a draft for section {section_number or '?'}; validating it.",
+                message=f"Google Gemini returned a sentence repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=response.text, provider="gemini")
         except Exception as exc:
@@ -330,11 +340,11 @@ def generate_content_with_retry(
             disable_provider_for_run("gemini")
             print(
                 f"Gemini unavailable after trying its saved key(s) ({type(exc).__name__}); "
-                "moving to OpenRouter.",
+                "moving to Cloudflare Workers AI for sentence repair.",
                 flush=True,
             )
 
-    if openrouter_key and provider_enabled_for_run("openrouter") and "openrouter" not in excluded_providers:
+    if provider_role == "generation" and openrouter_key and provider_enabled_for_run("openrouter") and "openrouter" not in excluded_providers:
         try:
             write_generation_activity(
                 "provider_request",
@@ -344,8 +354,7 @@ def generate_content_with_retry(
                 message=f"Generating section {section_number or '?'} with OpenRouter.",
             )
             print(
-                "Groq and Gemini did not complete this request. "
-                "Trying OpenRouter's free Nemotron open-weight fallback.",
+                "Trying OpenRouter's free Nemotron open-weight script-generation fallback.",
                 flush=True,
             )
             result = generate_openrouter_content(
@@ -368,20 +377,20 @@ def generate_content_with_retry(
             last_provider_name = "OpenRouter"
             print(
                 f"OpenRouter unavailable ({type(exc).__name__}); "
-                "moving to Cloudflare Workers AI if configured.",
+                "moving to Z.AI if configured.",
                 flush=True,
             )
 
-    if cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai") and "cloudflare_ai" not in excluded_providers:
+    if provider_role == "repair" and cloudflare_token and cloudflare_account_id and provider_enabled_for_run("cloudflare_ai") and "cloudflare_ai" not in excluded_providers:
         try:
             write_generation_activity(
                 "provider_request",
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Cloudflare Workers AI",
-                message=f"Generating section {section_number or '?'} with Cloudflare Workers AI.",
+                message=f"Repairing failed sentence(s) in section {section_number or '?'} with Cloudflare Workers AI.",
             )
-            print("Trying Cloudflare Workers AI Gemma 4 26B A4B fallback.", flush=True)
+            print("Trying Cloudflare Workers AI Gemma 4 26B A4B sentence repair.", flush=True)
             result = generate_cloudflare_workers_ai_content(
                 prompt,
                 cloudflare_token,
@@ -394,7 +403,7 @@ def generate_content_with_retry(
                 section_number=section_number,
                 attempt=section_attempt,
                 provider="Cloudflare Workers AI",
-                message=f"Cloudflare Workers AI returned a draft for section {section_number or '?'}; validating it.",
+                message=f"Cloudflare Workers AI returned a sentence repair for section {section_number or '?'}; validating it.",
             )
             return SimpleNamespace(text=result.text, provider="cloudflare_ai")
         except Exception as exc:
@@ -403,11 +412,11 @@ def generate_content_with_retry(
             last_provider_name = "Cloudflare Workers AI"
             print(
                 f"Cloudflare Workers AI unavailable ({type(exc).__name__}); "
-                "moving to Z.AI if configured.",
+                "no additional sentence-repair provider is configured.",
                 flush=True,
             )
 
-    if zai_key and provider_enabled_for_run("zai") and "zai" not in excluded_providers:
+    if provider_role == "generation" and zai_key and provider_enabled_for_run("zai") and "zai" not in excluded_providers:
         try:
             write_generation_activity(
                 "provider_request",
@@ -416,7 +425,7 @@ def generate_content_with_retry(
                 provider="Z.AI",
                 message=f"Generating section {section_number or '?'} with Z.AI.",
             )
-            print("Trying Z.AI free GLM-4.7-Flash fallback.", flush=True)
+            print("Trying Z.AI free GLM-4.7-Flash script-generation fallback.", flush=True)
             result = generate_zai_content(
                 prompt,
                 zai_key,
@@ -437,13 +446,15 @@ def generate_content_with_retry(
             last_provider_name = "Z.AI"
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 
-    if not (
-        groq_key or gemini_keys or openrouter_key
-        or (cloudflare_token and cloudflare_account_id) or zai_key
-    ):
+    if not any(configured for _key, _label, configured in provider_configuration):
+        if provider_role == "generation":
+            raise RuntimeError(
+                "Connect and verify at least one script-generation provider: "
+                "Groq, OpenRouter, or Z.AI."
+            )
         raise RuntimeError(
-            "Connect and verify at least one AI provider: Groq, Google Gemini, "
-            "OpenRouter, Cloudflare Workers AI, or Z.AI."
+            "Connect and verify at least one sentence-repair provider: "
+            "Google Gemini or Cloudflare Workers AI."
         )
     error_type = type(last_provider_error).__name__ if last_provider_error is not None else "NoProviderResponse"
     write_generation_activity(
@@ -714,12 +725,14 @@ def generate_section(
                 attempt=attempt,
                 message=f"Generating {'the conclusion' if is_conclusion else f'section {section_number}'} (attempt {attempt}/{MAX_SECTION_ATTEMPTS}).",
             )
+            provider_role = "repair" if repair_anchor is not None else "generation"
             response = generate_content_with_retry(
                 client,
                 current_prompt,
                 section_number=section_number,
                 section_attempt=attempt,
                 excluded_providers=repair_providers_tried,
+                provider_role=provider_role,
             )
             write_generation_activity(
                 "validating_section",
