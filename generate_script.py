@@ -803,6 +803,20 @@ def make_prompt(
             "the complete episode."
         )
 
+    budget_name = (
+        "remaining episode conclusion budget"
+        if is_conclusion
+        else "remaining shared episode body budget"
+    )
+    budget_instruction = (
+        f"{budget_name}: {max_section_characters} characters including spaces. "
+        "This is a shared account-level episode budget, not an independent "
+        "per-section cap or target. This section may use as much of the remaining "
+        "budget as the material needs, but must not exceed it."
+        if max_section_characters is not None
+        else ""
+    )
+
     topic = str(story.get("title", "Podcast topic"))
     reference_date = str(story.get("published_at", "Not supplied"))
     reference_information = str(story.get("summary", "No additional reference information supplied."))
@@ -973,7 +987,7 @@ characters. The final narration must contain at least
 SECTION LENGTH
 Write only as much as needed to develop this section meaningfully. Do not
 repeat information or add irrelevant material merely to increase length.
-{f"Hard section limit: do not return more than {max_section_characters} characters, including spaces. Aim close to this limit only when the material supports it." if max_section_characters is not None else ""}
+{budget_instruction}
 
 SECTION STATUS
 {"This is the final section. Conclude the complete episode naturally and meaningfully, without inventing future developments." if is_conclusion else "This is a continuing section. Add a distinct and valuable dimension without concluding the complete episode."}
@@ -1081,7 +1095,7 @@ def generate_section(
             narration = truncate_narration_to_sentence_boundary(narration, max_characters)
             print(
                 f"Trimmed {label} {section_number} from {original_length} to "
-                f"{len(narration)} characters to respect its account-specific section budget.",
+                f"{len(narration)} characters to stay within the remaining episode budget.",
                 flush=True,
             )
 
@@ -1537,7 +1551,7 @@ def main():
     print(f"Required final minimum: {minimum_total}", flush=True)
     print(f"Account narration target: {target_total}", flush=True)
     print(f"Maximum narration: {maximum_total}", flush=True)
-    print("Per-section generation limit: up to 8,000 characters within the plan budget", flush=True)
+    print("No fixed per-section character cap; sections share the remaining plan-wide budget.", flush=True)
     print("=" * 55, flush=True)
 
     while True:
@@ -1554,7 +1568,9 @@ def main():
             raise RuntimeError(
                 "The narration reached its reserved body limit before the target was met."
             )
-        max_section_characters = min(8000, remaining_body_characters)
+        # There is no fixed per-section ceiling. A section may use all remaining
+        # body-phase headroom, while the account's overall plan ceiling stays enforced.
+        max_section_characters = remaining_body_characters
 
         narration = generate_section(
             client=client,
@@ -1610,10 +1626,10 @@ def main():
             message="The account narration target has been reached. Generating the episode conclusion inside the remaining character budget.",
         )
         current_total = len("\n\n".join(completed))
-        max_conclusion_characters = min(
-            4000,
-            conclusion_reserve,
-            maximum_total - current_total - (2 if completed else 0),
+        # The conclusion can use all remaining episode-wide headroom; the
+        # overall plan maximum, not a separate conclusion/section cap, is decisive.
+        max_conclusion_characters = (
+            maximum_total - current_total - (2 if completed else 0)
         )
         if max_conclusion_characters <= 0:
             raise RuntimeError(
