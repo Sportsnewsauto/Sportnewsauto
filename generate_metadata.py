@@ -490,12 +490,8 @@ Return valid JSON only in this exact structure:
     if not description:
         raise ValueError("No podcast episode description was generated.")
 
-    # Normalize generic show references and guarantee the exact workspace
-    # podcast name appears in the opening description before the AI disclosure.
-    podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
-    description = ensure_podcast_name_reference(description, podcast_name)
-
-    # Enforce the exact disclosure line independently of model formatting.
+    # Remove any model-supplied disclosure before branding and formatting.
+    # Then enforce the official workspace show name in the opening description.
     description = re.sub(
         r"^\s*contains\s+ai[^\r\n]*(?:\r?\n|$)",
         "",
@@ -503,6 +499,8 @@ Return valid JSON only in this exact structure:
         count=1,
         flags=re.IGNORECASE,
     ).strip()
+    podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
+    description = ensure_podcast_name_reference(description, podcast_name)
     description = AI_DISCLOSURE + "\n\n" + description
 
     if not isinstance(tags, list):
