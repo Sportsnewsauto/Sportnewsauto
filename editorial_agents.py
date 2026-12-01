@@ -136,6 +136,21 @@ def _safe_story_context(story: dict[str, Any], terms: list[str]) -> str:
         "source_summary": _mask_publication_names(story.get("summary"), terms)[:6000],
         "category": os.getenv("PODCAST_CATEGORY", "General"),
         "research_brief": _mask_publication_names(story.get("editorial_research_brief"), terms)[:5000],
+        "supported_points": [
+            _mask_publication_names(item, terms)[:500]
+            for item in story.get("editorial_research_supported_points", [])[:20]
+            if isinstance(item, str)
+        ] if isinstance(story.get("editorial_research_supported_points"), list) else [],
+        "unknowns": [
+            _mask_publication_names(item, terms)[:500]
+            for item in story.get("editorial_research_unknowns", [])[:20]
+            if isinstance(item, str)
+        ] if isinstance(story.get("editorial_research_unknowns"), list) else [],
+        "research_questions": [
+            _mask_publication_names(item, terms)[:500]
+            for item in story.get("editorial_research_questions", [])[:20]
+            if isinstance(item, str)
+        ] if isinstance(story.get("editorial_research_questions"), list) else [],
     }, ensure_ascii=False)
 
 
