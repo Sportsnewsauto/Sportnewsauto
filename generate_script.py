@@ -26,6 +26,7 @@ from ai_provider_fallback import (
     generate_cloudflare_workers_ai_content,
     generate_openrouter_content,
     generate_zai_content,
+    generate_nvidia_nim_content,
     is_provider_quota_error,
     disable_provider_for_run,
     provider_enabled_for_run,
@@ -178,6 +179,7 @@ def generate_content_with_retry(
     cloudflare_token = os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
     cloudflare_account_id = os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
     zai_key = os.getenv("ZAI_API_KEY")
+    nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY")
     excluded_providers = {
         str(provider).strip().casefold()
         for provider in (excluded_providers or set())
@@ -189,12 +191,12 @@ def generate_content_with_retry(
     if provider_role == "generation":
         provider_configuration = (
             ("groq", "Groq", bool(groq_key)),
-            ("openrouter", "OpenRouter", bool(openrouter_key)),
+            ("openrouter", "OpenRouter free router", bool(openrouter_key)),
             ("zai", "Z.AI", bool(zai_key)),
+            ("nvidia_nim", "NVIDIA NIM", bool(nvidia_nim_key)),
         )
-        # Gemini and Cloudflare remain the dedicated repair providers, but
-        # become emergency full-draft generators only after all three primary
-        # generation providers have failed for the current section.
+        # Gemini and Cloudflare are emergency full-section generators after
+        # the open-weight generation pool has been exhausted.
         fallback_provider_configuration = (
             ("gemini", "Gemini", bool(gemini_keys)),
             ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
@@ -204,6 +206,9 @@ def generate_content_with_retry(
         provider_configuration = (
             ("gemini", "Gemini", bool(gemini_keys)),
             ("cloudflare_ai", "Cloudflare Workers AI", bool(cloudflare_token and cloudflare_account_id)),
+            ("nvidia_nim", "NVIDIA NIM", bool(nvidia_nim_key)),
+            ("openrouter", "OpenRouter free router", bool(openrouter_key)),
+            ("zai", "Z.AI", bool(zai_key)),
         )
         role_label = "sentence-repair"
     all_provider_configuration = provider_configuration + fallback_provider_configuration
@@ -465,9 +470,120 @@ def generate_content_with_retry(
             last_provider_name = "Z.AI"
             print(f"Z.AI unavailable ({type(exc).__name__}).", flush=True)
 
-    # Last-resort draft generation: only reached after Groq, OpenRouter, and
-    # Z.AI have all failed for this section. Keep this separate from repair mode
-    # so a first-draft prompt is sent in full, not a sentence-repair payload.
+    # The following open-weight providers may also repair failed sentences.
+    # The repair prompt contains only the flagged sentence(s), never the
+    # accepted narration surrounding them.
+    if provider_role == "repair" and nvidia_nim_key and provider_enabled_for_run("nvidia_nim") and "nvidia_nim" not in excluded_providers:
+        try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="NVIDIA NIM",
+                message=f"Repairing failed sentence(s) in section {section_number or '?'} with NVIDIA NIM.",
+            )
+            result = generate_nvidia_nim_content(
+                prompt,
+                nvidia_nim_key,
+                temperature=0.35,
+                max_tokens=3500,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="NVIDIA NIM",
+                message=f"NVIDIA NIM returned a targeted repair for section {section_number or '?'}; validating it.",
+            )
+            return SimpleNamespace(text=result.text, provider="nvidia_nim")
+        except Exception as exc:
+            disable_provider_for_run("nvidia_nim")
+            last_provider_error = exc
+            last_provider_name = "NVIDIA NIM sentence repair"
+            print(f"NVIDIA NIM sentence repair unavailable ({type(exc).__name__}); moving to OpenRouter.", flush=True)
+
+    if provider_role == "repair" and openrouter_key and provider_enabled_for_run("openrouter") and "openrouter" not in excluded_providers:
+        try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="OpenRouter",
+                message=f"Repairing failed sentence(s) in section {section_number or '?'} with a free open-weight model.",
+            )
+            result = generate_openrouter_content(prompt, openrouter_key, temperature=0.35, max_tokens=3500)
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="OpenRouter",
+                message=f"OpenRouter returned a targeted repair for section {section_number or '?'}; validating it.",
+            )
+            return SimpleNamespace(text=result.text, provider="openrouter")
+        except Exception as exc:
+            disable_provider_for_run("openrouter")
+            last_provider_error = exc
+            last_provider_name = "OpenRouter sentence repair"
+            print(f"OpenRouter sentence repair unavailable ({type(exc).__name__}); moving to Z.AI.", flush=True)
+
+    if provider_role == "repair" and zai_key and provider_enabled_for_run("zai") and "zai" not in excluded_providers:
+        try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Z.AI",
+                message=f"Repairing failed sentence(s) in section {section_number or '?'} with Z.AI.",
+            )
+            result = generate_zai_content(prompt, zai_key, temperature=0.35, max_tokens=3500)
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="Z.AI",
+                message=f"Z.AI returned a targeted repair for section {section_number or '?'}; validating it.",
+            )
+            return SimpleNamespace(text=result.text, provider="zai")
+        except Exception as exc:
+            disable_provider_for_run("zai")
+            last_provider_error = exc
+            last_provider_name = "Z.AI sentence repair"
+            print(f"Z.AI sentence repair unavailable ({type(exc).__name__}).", flush=True)
+
+    # NVIDIA NIM is the additional open-weight script generator. It is fixed
+    # to a provider-listed free prototype model; no paid model is selected.
+    if provider_role == "generation" and nvidia_nim_key and provider_enabled_for_run("nvidia_nim") and "nvidia_nim" not in excluded_providers:
+        try:
+            write_generation_activity(
+                "provider_request",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="NVIDIA NIM",
+                message=f"Generating section {section_number or '?'} with NVIDIA NIM.",
+            )
+            result = generate_nvidia_nim_content(
+                prompt,
+                nvidia_nim_key,
+                temperature=0.55,
+                max_tokens=3500,
+            )
+            write_generation_activity(
+                "provider_response",
+                section_number=section_number,
+                attempt=section_attempt,
+                provider="NVIDIA NIM",
+                message=f"NVIDIA NIM returned a draft for section {section_number or '?'}; validating it.",
+            )
+            return SimpleNamespace(text=result.text, provider="nvidia_nim")
+        except Exception as exc:
+            disable_provider_for_run("nvidia_nim")
+            last_provider_error = exc
+            last_provider_name = "NVIDIA NIM generation"
+            print(f"NVIDIA NIM generation unavailable ({type(exc).__name__}); moving to emergency fallbacks.", flush=True)
+
+    # Last-resort draft generation: only reached after Groq, OpenRouter, Z.AI,
+    # and NVIDIA NIM have failed for this section. Gemini and Cloudflare are
+    # retained as emergency generation providers.
     if provider_role == "generation" and gemini_keys and provider_enabled_for_run("gemini") and "gemini" not in excluded_providers:
         print(
             f"Primary script generators failed; trying Gemini as the first emergency full-script fallback "
@@ -553,11 +669,11 @@ def generate_content_with_retry(
         if provider_role == "generation":
             raise RuntimeError(
                 "Connect and verify at least one script-generation provider or emergency fallback: "
-                "Groq, OpenRouter, Z.AI, Google Gemini, or Cloudflare Workers AI."
+                "Groq, OpenRouter, Z.AI, NVIDIA NIM, Google Gemini, or Cloudflare Workers AI."
             )
         raise RuntimeError(
             "Connect and verify at least one sentence-repair provider: "
-            "Google Gemini or Cloudflare Workers AI."
+            "Google Gemini, Cloudflare Workers AI, NVIDIA NIM, OpenRouter, or Z.AI."
         )
     error_type = type(last_provider_error).__name__ if last_provider_error is not None else "NoProviderResponse"
     write_generation_activity(
