@@ -1,7 +1,7 @@
-"""OpenRouter fallback using explicitly free, open-weight Nemotron models.
+"""Hosted and open-weight AI provider helpers for Podcasti.
 
-This module deliberately calls only :free model variants. It does not fall
-back to paid models and does not require an OpenRouter credit balance.
+OpenRouter uses its dynamic free-model router; NVIDIA NIM is an optional hosted
+prototype endpoint. Local Qwen/Gemma inference is implemented separately.
 """
 from __future__ import annotations
 
