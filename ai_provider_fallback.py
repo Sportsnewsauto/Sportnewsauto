@@ -18,7 +18,7 @@ import requests
 # A quota/auth failure disables that provider for remaining sections, rather than
 # hammering it again for every newly generated section.
 RUN_DISABLED_PROVIDERS: set[str] = set()
-SUPPORTED_PROVIDER_NAMES = frozenset({"groq", "gemini", "openrouter", "cloudflare_ai", "zai", "nvidia_nim"})
+SUPPORTED_PROVIDER_NAMES = frozenset({"groq", "gemini", "openrouter", "cloudflare_ai", "zai", "nvidia_nim", "local_qwen3_4b", "local_gemma4_e4b", "local_qwen3_8b"})
 
 
 def disable_provider_for_run(provider: str) -> None:
