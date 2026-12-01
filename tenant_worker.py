@@ -1353,15 +1353,24 @@ def run_pipeline(
     ad_slots = workspace_ad_slots(db, owner_id)
 
     history = covered_history(db, owner_id)
-    maximum_narration_characters = 5000 if workspace_plan == "free" else 50000
-    minimum_narration_characters = int(settings.get("minimum_narration_characters") or 13500)
-    minimum_narration_characters = min(max(5000, minimum_narration_characters), maximum_narration_characters)
+    is_free_workspace = workspace_plan == "free"
+    minimum_required_narration_characters = 5000 if is_free_workspace else 50000
+    maximum_narration_characters = 5000 if is_free_workspace else 60000
+    default_narration_target = 5000 if is_free_workspace else 55000
+    minimum_narration_characters = int(
+        settings.get("minimum_narration_characters") or default_narration_target
+    )
+    minimum_narration_characters = min(
+        maximum_narration_characters,
+        max(minimum_required_narration_characters, minimum_narration_characters),
+    )
 
     config = {
         "rss_feeds": feeds,
         "news_coverage_region": str(settings.get("news_coverage_region") or "global"),
         "max_story_age_hours": 24,
         "minimum_narration_characters": minimum_narration_characters,
+        "minimum_required_narration_characters": minimum_required_narration_characters,
         "maximum_narration_characters": maximum_narration_characters,
         "tts_enabled": True,
         "timezone": settings.get("timezone") or workspace.get("timezone") or "Africa/Nairobi",
@@ -1410,9 +1419,10 @@ def run_pipeline(
             )
             minimum_narration_characters = min(
                 maximum_narration_characters,
-                max(5000, checkpoint_minimum),
+                max(minimum_required_narration_characters, checkpoint_minimum),
             )
             config["minimum_narration_characters"] = minimum_narration_characters
+            config["minimum_required_narration_characters"] = minimum_required_narration_characters
             story = restore_generation_checkpoint(workdir, generation_checkpoint)
             promotion_reason = promotional_story_reason(story)
             if promotion_reason:
