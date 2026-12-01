@@ -1,0 +1,62 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import clean_script
+
+
+class CleanScriptCheckpointTests(unittest.TestCase):
+    def test_cleaned_tts_sections_are_persisted_for_editorial_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output" / "episode"
+            output.mkdir(parents=True)
+            script_path = output / "script.md"
+            narration_path = output / "narration.txt"
+            progress_path = output / "sections_progress.json"
+            story_path = root / "output" / "selected_story.json"
+            config_path = root / "config.json"
+
+            original = ("The U.S. event matters to the audience. " * 150).strip()
+            script_path.write_text(
+                "BEGIN_NARRATION\n" + original + "\nEND_NARRATION",
+                encoding="utf-8",
+            )
+            story_path.write_text(json.dumps({"title": "Research update"}), encoding="utf-8")
+            config_path.write_text(json.dumps({
+                "minimum_narration_characters": 5000,
+                "maximum_narration_characters": 10000,
+                "rss_feeds": [],
+            }), encoding="utf-8")
+            progress_path.write_text(json.dumps({
+                "headline": "Research update",
+                "completed_sections": 1,
+                "current_narration_characters": len(original),
+                "minimum_required_characters": 5000,
+                "sections": [original],
+                "conclusion_completed": True,
+            }), encoding="utf-8")
+
+            with patch.object(clean_script, "SCRIPT_FILE", script_path), \
+                 patch.object(clean_script, "NARRATION_FILE", narration_path), \
+                 patch.object(clean_script, "OUTPUT_DIR", output), \
+                 patch.object(clean_script, "CONFIG_FILE", config_path), \
+                 patch.object(clean_script, "STORY_FILE", story_path):
+                clean_script.main()
+
+            narration = narration_path.read_text(encoding="utf-8")
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+            updated_script = script_path.read_text(encoding="utf-8")
+
+            self.assertIn("United States", narration)
+            self.assertNotIn("U.S.", narration)
+            self.assertEqual(progress["sections"], [narration])
+            self.assertEqual(progress["current_narration_characters"], len(narration))
+            self.assertIn("United States", updated_script)
+            self.assertNotIn("U.S.", updated_script)
+
+
+if __name__ == "__main__":
+    unittest.main()
