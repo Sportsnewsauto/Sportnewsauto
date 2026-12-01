@@ -67,6 +67,12 @@ SCRIPT_FILES = [
     "upload_spreaker.py",
 ]
 
+# Import-only modules required by one or more pipeline scripts.
+# Copy these into the isolated workspace without executing them as pipeline steps.
+SUPPORT_FILES = [
+    "news_coverage.py",
+]
+
 
 class SupabaseTransientError(RuntimeError):
     """A retryable Supabase HTTP response, such as 429 or 5xx."""
@@ -1087,7 +1093,7 @@ def run_pipeline(
 
     with tempfile.TemporaryDirectory(prefix=f"podcast-{owner_id[:8]}-") as temp:
         workdir = Path(temp)
-        for filename in SCRIPT_FILES:
+        for filename in (*SCRIPT_FILES, *SUPPORT_FILES):
             shutil.copy2(ROOT / filename, workdir / filename)
         (workdir / "config.json").write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
         (workdir / "covered_stories.json").write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
