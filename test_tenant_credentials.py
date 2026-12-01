@@ -214,6 +214,7 @@ class CredentialIsolationTests(unittest.TestCase):
             "CLOUDFLARE_WORKERS_AI_API_TOKEN": "platform-cloudflare-token",
             "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "f" * 32,
             "ZAI_API_KEY": "platform-zai-key",
+            "NVIDIA_NIM_API_KEY": "platform-nvidia-nim-key",
             "AI_WRITING_INSTRUCTIONS": "unwanted external prompt override",
         }
         base_env = {"PATH": "/usr/bin", **platform_values}
@@ -223,7 +224,7 @@ class CredentialIsolationTests(unittest.TestCase):
             settings={"ai_model": "customer-choice", "ai_provider": "gemini", "ai_writing_instructions": "customer prompt", "publishing_mode": "automatic"},
             groq_key="customer-a-groq-key",
             gemini_key="customer-a-gemini-key",
-            verified_providers={"groq", "gemini", "openrouter", "cloudflare_ai", "zai", "spreaker"},
+            verified_providers={"groq", "gemini", "openrouter", "cloudflare_ai", "zai", "nvidia_nim", "spreaker"},
             spreaker_token="customer-a-spreaker-token",
             show_id="show-a",
             ad_slots=[],
@@ -231,6 +232,7 @@ class CredentialIsolationTests(unittest.TestCase):
             cloudflare_ai_token="customer-a-cloudflare-token",
             cloudflare_ai_account_id="a" * 32,
             zai_key="customer-a-zai-key",
+            nvidia_nim_key="customer-a-nvidia-nim-key",
         )
 
         self.assertEqual(env["GROQ_API_KEY"], "customer-a-groq-key")
@@ -239,6 +241,7 @@ class CredentialIsolationTests(unittest.TestCase):
         self.assertEqual(env["CLOUDFLARE_WORKERS_AI_API_TOKEN"], "customer-a-cloudflare-token")
         self.assertEqual(env["CLOUDFLARE_WORKERS_AI_ACCOUNT_ID"], "a" * 32)
         self.assertEqual(env["ZAI_API_KEY"], "customer-a-zai-key")
+        self.assertEqual(env["NVIDIA_NIM_API_KEY"], "customer-a-nvidia-nim-key")
         self.assertEqual(env["SPREAKER_ACCESS_TOKEN"], "customer-a-spreaker-token")
         self.assertEqual(env["SPREAKER_SHOW_ID"], "show-a")
         self.assertEqual(env["GROQ_TEXT_MODEL"], "openai/gpt-oss-120b")
@@ -334,6 +337,38 @@ class CredentialIsolationTests(unittest.TestCase):
         self.assertEqual(env["GEMINI_TEXT_MODEL"], "gemini-3.5-flash-lite")
         self.assertEqual(env["SPREAKER_ACCESS_TOKEN"], "customer-spreaker-token")
         self.assertEqual(env["SPREAKER_SHOW_ID"], "show-b")
+
+    def test_unverified_nvidia_nim_credential_is_not_passed_to_pipeline(self):
+        env = tenant_worker.build_workspace_process_env(
+            {"PATH": "/usr/bin", "NVIDIA_NIM_API_KEY": "platform-nvidia-key"},
+            settings={},
+            groq_key="",
+            gemini_key="",
+            verified_providers={"spreaker"},
+            spreaker_token="customer-spreaker-token",
+            show_id="show-a",
+            ad_slots=[],
+            nvidia_nim_key="customer-unverified-nvidia-key",
+        )
+        self.assertEqual(env["NVIDIA_NIM_API_KEY"], "")
+
+    def test_local_runtime_flags_are_passed_without_api_credentials(self):
+        env = tenant_worker.build_workspace_process_env(
+            {
+                "PATH": "/usr/bin",
+                "PODCASTI_LOCAL_AI_ENABLED": "true",
+                "PODCASTI_LOCAL_MODEL_CACHE": "/tmp/podcasti-models",
+            },
+            settings={},
+            groq_key="",
+            gemini_key="",
+            verified_providers={"spreaker"},
+            spreaker_token="customer-spreaker-token",
+            show_id="show-local",
+            ad_slots=[],
+        )
+        self.assertEqual(env["PODCASTI_LOCAL_AI_ENABLED"], "true")
+        self.assertEqual(env["PODCASTI_LOCAL_MODEL_CACHE"], "/tmp/podcasti-models")
 
     def test_unverified_cloudflare_and_zai_credentials_are_not_passed_to_pipeline(self):
         env = tenant_worker.build_workspace_process_env(
