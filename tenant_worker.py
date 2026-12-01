@@ -13,6 +13,7 @@ import json
 from contextlib import redirect_stdout
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -1753,7 +1754,7 @@ def process_thumbnail_repair_job(db: SupabaseRest, job: dict[str, Any]) -> None:
         raise RuntimeError("The episode does not belong to this workspace.")
     episode = episode_rows[0]
     spreaker_episode_id = str(episode.get("spreaker_episode_id") or "").strip()
-    if not re.fullmatch(r"\\d{1,32}", spreaker_episode_id):
+    if not re.fullmatch(r"\d{1,32}", spreaker_episode_id):
         raise RuntimeError("This episode has no valid Spreaker episode ID, so its thumbnail cannot be replaced.")
 
     workspace_rows = db.select(
