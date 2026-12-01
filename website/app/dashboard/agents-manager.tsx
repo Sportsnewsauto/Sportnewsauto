@@ -78,9 +78,9 @@ const CATALOG: Array<{
     icon: "▧",
     name: "Thumbnail and Artwork Reviewer",
     stage: "Episode packaging",
-    description: "Checks relevance, readability, originality, misleading imagery, logos, possible third-party rights issues and duplicate or overlapping text.",
-    inputs: "Episode topic, title and generated thumbnail artwork",
-    outcome: "Artwork quality report and precise correction instructions",
+    description: "Proofreads the title before rendering, scans generated artwork for misspellings or stray lettering, checks that the full title is preserved, and repairs rejected images.",
+    inputs: "Episode narration, episode metadata title and generated thumbnail artwork",
+    outcome: "Proofread title, OCR-reviewed artwork and a repaired text-free cover if generated images keep failing review",
   },
   {
     agent_key: "final_quality_gate",
