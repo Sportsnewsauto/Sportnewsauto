@@ -16,16 +16,25 @@ const workspaceLinks = [
   { icon: "▣", label: "Subscription", href: "/dashboard/subscription" },
 ];
 
-export default function DashboardSidebar({ isAdmin = false }: { isAdmin?: boolean }) {
+export default function DashboardSidebar({
+  isAdmin = false,
+  hasAgentAccess = false,
+}: {
+  isAdmin?: boolean;
+  hasAgentAccess?: boolean;
+}) {
   const pathname = usePathname();
+  const links = hasAgentAccess
+    ? [...workspaceLinks.slice(0, 7), { icon: "✧", label: "Agents", href: "/dashboard/agents" }, ...workspaceLinks.slice(7)]
+    : workspaceLinks;
 
   return (
     <aside className="sidebar">
-      <Link href="/" className="brand"><span className="brand-mark">◉</span><span>Automate Spreaker</span></Link>
+      <Link href="/" className="brand"><span className="brand-mark">◉</span><span>Podcasti</span></Link>
       <nav className="sidebar-nav" aria-label="Dashboard navigation">
         {isAdmin && <div className="side-label">PLATFORM ADMIN · FULL ACCESS</div>}
         <div className="side-label">WORKSPACE</div>
-        {workspaceLinks.map((item) => {
+        {links.map((item) => {
           const active = item.href === "/dashboard"
             ? pathname === "/dashboard"
             : pathname === item.href || pathname.startsWith(item.href + "/");
