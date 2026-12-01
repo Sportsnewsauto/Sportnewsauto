@@ -101,24 +101,24 @@ class CleanScriptCheckpointTests(unittest.TestCase):
             story_path = root / "output" / "selected_story.json"
             config_path = root / "config.json"
 
-            original = ("A short sentence. " * 500)
+            original = ("A" * 3000) + ". " + ("B" * 6000)
             script_path.write_text(
-                "BEGIN_NARRATION\n" + original + "\nEND_NARRATION",
+                "BEGIN_NARRATION\\n" + original + "\\nEND_NARRATION",
                 encoding="utf-8",
             )
             story_path.write_text(json.dumps({"title": "Trimmed free plan story"}), encoding="utf-8")
             config_path.write_text(json.dumps({
-                "minimum_narration_characters": 7500,
-                "minimum_required_narration_characters": 7500,
+                "minimum_narration_characters": 6000,
+                "minimum_required_narration_characters": 5000,
                 "maximum_narration_characters": 7500,
             }), encoding="utf-8")
 
-            with patch.object(clean_script, "SCRIPT_FILE", script_path), \
-                 patch.object(clean_script, "NARRATION_FILE", narration_path), \
-                 patch.object(clean_script, "OUTPUT_DIR", output), \
-                 patch.object(clean_script, "CONFIG_FILE", config_path), \
+            with patch.object(clean_script, "SCRIPT_FILE", script_path), \\
+                 patch.object(clean_script, "NARRATION_FILE", narration_path), \\
+                 patch.object(clean_script, "OUTPUT_DIR", output), \\
+                 patch.object(clean_script, "CONFIG_FILE", config_path), \\
                  patch.object(clean_script, "STORY_FILE", story_path):
-                with self.assertRaisesRegex(RuntimeError, "At least 7500 are required"):
+                with self.assertRaisesRegex(RuntimeError, "At least 5000 are required"):
                     clean_script.main()
 
     def test_cleaner_rejects_a_workspace_maximum_above_sixty_thousand(self):
