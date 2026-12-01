@@ -455,7 +455,7 @@ def _save_narration(sections: list[str], story: dict[str, Any], progress: dict[s
             progress["conclusion_completed"] = True
             print(
                 f"Editorial length guard added a closing passage ({attempt}/3); "
-                f"narration is now {len(chr(10).join(current_sections)):,} characters.",
+                f"narration is now {len("\\n\\n".join(current_sections).strip()):,} characters.",
                 flush=True,
             )
 
