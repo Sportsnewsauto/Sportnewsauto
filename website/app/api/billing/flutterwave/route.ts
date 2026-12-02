@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
 
   const { data: workspace, error: workspaceError } = await supabase
     .from("workspaces")
-    .select("plan,subscription_started_at")
+    .select("plan")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -60,30 +60,17 @@ export async function POST(request: NextRequest) {
   let useMonthlyIntroOffer = false;
   if (interval === "monthly") {
     try {
-      useMonthlyIntroOffer = await canUseMonthlyIntroOffer(admin, user.id, {
-        plan: workspace.plan,
-        subscription_started_at: workspace.subscription_started_at,
-      });
+      useMonthlyIntroOffer = await canUseMonthlyIntroOffer(admin, user.id);
     } catch {
       return NextResponse.json({ error: "Could not verify new-customer pricing. Please refresh and try again." }, { status: 503 });
     }
   }
   const terms = getSubscriptionCheckoutTerms(interval, useMonthlyIntroOffer);
   const { amountKsh: amount, durationMonths } = terms;
-  const { data: pending } = await admin.from("billing_payments")
-    .select("id,created_at")
-    .eq("owner_id", user.id)
-    .eq("status", "pending")
-    .gte("created_at", new Date(Date.now() - 10 * 60 * 1000).toISOString())
-    .limit(1)
-    .maybeSingle();
-
-  if (pending) {
-    return NextResponse.json({
-      error: "You already have a payment waiting for confirmation. Complete it or refresh your Subscription page before starting another payment.",
-    }, { status: 409 });
-  }
-
+  // A pending row is created before the Inline modal opens. It does not
+  // prove that a customer paid or still has a live provider checkout. Every
+  // retry receives a fresh reference; older references remain verifiable if
+  // Flutterwave later reports a completed transaction.
   const reference = "fw" + randomUUID().replace(/-/g, "");
   const { data: payment, error: insertError } = await admin.from("billing_payments")
     .insert({
