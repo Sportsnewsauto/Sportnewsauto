@@ -68,12 +68,21 @@ on public.workspace_settings
 for each row
 execute function public.enforce_workspace_script_character_limit();
 
--- The previous migration populated targets with plan-enforced defaults
--- (6k, 20k, and 55k). Those values were not user-selected, so reset them
--- to a neutral 5,000-character starting target for every workspace.
-update public.workspace_settings
-set minimum_narration_characters = 5000,
-    updated_at = now();
+-- Normalize older saved targets to the newly permitted input range while
+-- preserving each workspace's existing choice whenever it remains valid.
+update public.workspace_settings as s
+set minimum_narration_characters = case
+  when coalesce(w.plan, 'free') in ('admin', 'lifetime')
+    then greatest(coalesce(s.minimum_narration_characters, 5000), 0)
+  when coalesce(w.plan, 'free') in ('pro', 'business')
+    and w.subscription_status = 'active'
+    and w.subscription_expires_at > now()
+    then least(16000, greatest(coalesce(s.minimum_narration_characters, 5000), 0))
+  else least(5000, greatest(coalesce(s.minimum_narration_characters, 5000), 0))
+end,
+updated_at = now()
+from public.workspaces as w
+where w.owner_id = s.owner_id;
 
 comment on column public.workspace_settings.minimum_narration_characters is
   'User-selected minimum narration target per workspace. Free: 0–5,000; active Pro/Business: 0–16,000; Admin/Lifetime: any non-negative value. This is a minimum target, not a maximum on generated output.';
