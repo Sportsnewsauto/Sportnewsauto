@@ -250,7 +250,9 @@ export default function SubscriptionManager() {
     ? "KSh 25,000"
     : status?.new_customer_offer_available === true
       ? "KSh 4,500 for 2 months"
-      : "KSh 3,000 per month";
+      : status?.new_customer_offer_available === false
+        ? "KSh 3,000 per month"
+        : "Monthly price confirmed at checkout";
 
   return (
     <>
@@ -368,8 +370,8 @@ export default function SubscriptionManager() {
                         </div>
                       ) : (
                         <div className="subscription-price-block">
-                          <div className="price">KSh 3,000 <small>/ month standard</small></div>
-                          <p>Any first-purchase offer is checked and applied securely at checkout.</p>
+                          <div className="price">Price at checkout</div>
+                          <p>Podcasti will verify whether the introductory first-purchase price applies before opening payment.</p>
                         </div>
                       )}
 
@@ -474,7 +476,7 @@ export default function SubscriptionManager() {
 
                   {!status.flutterwave_ready && !status.mpesa_ready && (
                     <p className="subscription-payment-help" id="subscription-mpesa-help">
-                      Payment options are temporarily unavailable. Your plan will not change until a payment is verified. Please contact Podcasti support if you need help.
+                      Payment options are temporarily unavailable. Your plan will not change until a payment is verified. Please try again later.
                     </p>
                   )}
                   {status.flutterwave_ready && status.mpesa_ready && (
@@ -517,11 +519,6 @@ export default function SubscriptionManager() {
                   </details>
                 </section>
 
-                {!status.is_paid && (
-                  <p className="subscription-free-note">
-                    Free plan: one successful episode for the lifetime of the account, two RSS feeds, a 5,000-character narration target, Bella voice, and no automatic schedule.
-                  </p>
-                )}
               </>
             )}
 
