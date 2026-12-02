@@ -19,8 +19,6 @@ from script_section_repair import (
     apply_token_repair_response_partial,
     build_token_repair_prompt,
     find_token_repair_targets,
-    is_numbers_only_repair,
-    number_only_repair_preserves_text,
     repair_publication_mentions_locally,
 )
 from ai_provider_fallback import (
@@ -1137,12 +1135,19 @@ def generate_section(
             # service is unavailable. Skip it only for this token-repair cycle;
             # let it generate the next section if its API remains healthy.
             repair_providers_tried.add(str(provider_name).strip().casefold())
-            print(
-                f"{provider_name} did not produce a valid repair; it will be skipped "
-                "for the remaining repairs in this section only. It remains available "
-                "for later sections.",
-                flush=True,
-            )
+            if repair_response_rejected:
+                print(
+                    f"{provider_name} did not produce a valid token repair; it will be "
+                    "skipped for the remaining repairs in this section only. It remains "
+                    "available for later sections.",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"{provider_name} completed a partial token repair; accepted fixes "
+                    "are retained and only remaining validation errors will be retried.",
+                    flush=True,
+                )
 
         if repair_anchor is not None and repair_attempts >= MAX_SECTION_REPAIR_ATTEMPTS:
             raise RuntimeError(
