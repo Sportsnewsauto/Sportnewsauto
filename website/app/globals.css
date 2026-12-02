@@ -290,3 +290,83 @@ h1{font-size:clamp(42px,5.4vw,64px);line-height:1.06;margin:20px 0}
 .agent-pipeline-note{margin-top:14px;padding:15px 16px;border:1px solid #dce8ff;border-radius:12px;background:#f7faff}
 .agent-pipeline-note strong{display:block;font-size:12px}
 .agent-pipeline-note p{margin:6px 0 0;color:var(--muted);font-size:11px;line-height:1.7}
+
+
+/* Subscription page: compact plan summary, clear selection and visible checkout actions */
+.subscription-page{max-width:1080px}
+.subscription-page-header{margin-bottom:20px}
+.subscription-page-header .subscription-refresh{min-width:132px}
+.subscription-current-plan{margin-top:0;padding:21px}
+.subscription-current-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:22px}
+.subscription-plan-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.subscription-plan-title h2{font:800 23px Manrope,sans-serif;letter-spacing:-.6px;margin:0}
+.subscription-state{display:inline-flex;align-items:center;border-radius:999px;padding:5px 9px;background:#f1f3f6;color:#617087;font-size:10px;font-weight:800}
+.subscription-state-active{background:#eaf7f0;color:#18734f}
+.subscription-current-copy{max-width:650px;color:var(--muted);font-size:13px;line-height:1.6;margin:8px 0 0}
+.subscription-free-summary{max-width:300px;padding:9px 12px;border-radius:9px;background:var(--soft);color:#536176;font-size:11px;line-height:1.55}
+.subscription-usage-grid{margin-top:18px;gap:9px}
+.subscription-usage-grid>div{padding:11px 12px;background:#fbfcfe}
+.subscription-usage-grid strong{font-size:16px}
+.subscription-section{margin-top:25px}
+.subscription-section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:13px}
+.subscription-section-heading h2{font:800 20px Manrope,sans-serif;letter-spacing:-.45px;margin:0}
+.subscription-section-heading>span{color:var(--muted);font-size:11px}
+.subscription-plan-grid{gap:13px}
+.subscription-plan-card{display:flex;flex-direction:column;gap:13px;min-width:0;padding:20px;border-radius:14px;transition:border-color .15s ease,box-shadow .15s ease}
+.subscription-plan-card.selected{border-color:var(--blue);box-shadow:0 0 0 2px #2864e812}
+.subscription-plan-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.subscription-plan-card-head h3{margin:0 0 4px}
+.subscription-plan-card-head p{margin:0}
+.subscription-selected-label{flex:0 0 auto;display:inline-flex;align-items:center;border-radius:999px;padding:5px 8px;background:#edf3ff;color:var(--blue);font-size:10px;font-weight:800}
+.subscription-best-value{background:#f2f5f8;color:#526176}
+.subscription-price-block{min-height:96px;padding-top:5px}
+.subscription-price-block .price{font-size:29px;margin:8px 0 4px;line-height:1.2}
+.subscription-price-block .price small{font-size:11px}
+.subscription-price-block p{margin:5px 0 0;font-size:11px;line-height:1.5}
+.subscription-benefits{flex:1;min-height:0!important;margin:0;padding-left:17px;color:#536176;font-size:12px;line-height:1.85}
+.subscription-benefits li{padding-left:2px}
+.subscription-select-plan{width:100%;margin-top:2px;min-height:42px}
+.subscription-select-plan[aria-pressed="true"]{font-weight:800}
+.subscription-checkout-panel{margin-top:17px;padding:20px}
+.subscription-checkout-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.subscription-checkout-heading h2{font:800 18px Manrope,sans-serif;margin:0 0 5px}
+.subscription-checkout-heading p:not(.section-kicker){font-size:12px;color:var(--muted);margin:0}
+.subscription-secure-note{font-size:10px;font-weight:800;color:#18734f;background:#eaf7f0;padding:6px 9px;border-radius:999px;white-space:nowrap}
+.subscription-payment-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:end}
+.subscription-payment-actions>.btn{width:100%;min-height:46px}
+.subscription-direct-mpesa{display:grid;gap:7px;min-width:0}
+.subscription-direct-mpesa label{font-size:11px;font-weight:700;color:#536176}
+.subscription-direct-mpesa input,.subscription-promo-form input{width:100%;min-width:0;padding:11px 12px;border:1px solid #dce3ed;border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:13px}
+.subscription-direct-mpesa input:focus,.subscription-promo-form input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px #2864e818}
+.subscription-direct-mpesa .btn{width:100%;min-height:42px}
+.subscription-payment-actions .btn:disabled,.subscription-direct-mpesa .btn:disabled{opacity:.62;cursor:not-allowed;filter:saturate(.65)}
+.subscription-payment-help{color:var(--muted);font-size:11px;line-height:1.55;margin:0}
+.subscription-mpesa-pending{display:grid;gap:4px;padding:11px 13px;border:1px solid #f0dfbd;border-radius:9px;background:#fffaf0;color:#77540c}
+.subscription-mpesa-pending strong{font-size:11px}
+.subscription-mpesa-pending span{font-size:11px;line-height:1.55}
+.subscription-promo{border-top:1px solid var(--line);padding-top:13px}
+.subscription-promo summary{width:max-content;max-width:100%;color:var(--blue);font-size:12px;font-weight:800;cursor:pointer}
+.subscription-promo-form{display:flex;gap:8px;max-width:520px;margin-top:11px}
+.subscription-promo-form input{flex:1}
+.subscription-promo-form .btn{flex:0 0 auto}
+.subscription-promo>p{font-size:10px;color:var(--muted);margin:7px 0 0}
+.subscription-free-note{margin:12px 1px 0;color:var(--muted);font-size:11px;line-height:1.6}
+.subscription-load-error{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.subscription-load-error p{margin:0;color:var(--muted);font-size:13px}
+.subscription-admin-note p{margin:0;color:var(--muted);font-size:13px}
+@media(max-width:700px){
+  .subscription-current-heading{flex-direction:column;gap:12px}
+  .subscription-free-summary{max-width:none}
+  .subscription-section-heading{align-items:flex-start;flex-direction:column;gap:5px}
+  .subscription-payment-actions{grid-template-columns:1fr}
+  .subscription-checkout-heading{flex-direction:column;gap:10px}
+}
+@media(max-width:560px){
+  .subscription-page-header{align-items:flex-start;flex-direction:row}
+  .subscription-page-header .subscription-refresh{min-width:auto;padding:9px 10px;font-size:11px}
+  .subscription-current-plan,.subscription-checkout-panel,.subscription-plan-card{padding:15px}
+  .subscription-usage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .subscription-price-block{min-height:0}
+  .subscription-promo-form{flex-direction:column}
+  .subscription-load-error{align-items:stretch;flex-direction:column}
+}
