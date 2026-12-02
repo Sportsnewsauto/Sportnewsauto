@@ -16,6 +16,7 @@ from google.genai import types
 from podcast_policy import find_publication_mentions, load_publication_terms
 from script_section_repair import (
     apply_token_repair_response,
+    apply_token_repair_response_partial,
     build_token_repair_prompt,
     find_token_repair_targets,
     is_numbers_only_repair,
@@ -50,7 +51,8 @@ MODEL = os.getenv(
 MINIMUM_TOTAL_CHARACTERS = 0
 MAXIMUM_TOTAL_CHARACTERS = None
 MAX_PROVIDER_ATTEMPTS = 2
-MAX_SECTION_ATTEMPTS = 6
+MAX_SECTION_REPAIR_ATTEMPTS = 3
+MAX_SECTION_ATTEMPTS = 1 + MAX_SECTION_REPAIR_ATTEMPTS
 
 SECTION_GOALS = [
     "Open the episode with the central subject and explain why it matters to the intended audience.",
@@ -1010,6 +1012,7 @@ def generate_section(
     repair_problems = []
     repair_providers_tried = set()
     repair_response_rejected = False
+    repair_attempts = 0
 
     while True:
         attempt += 1
@@ -1027,6 +1030,8 @@ def generate_section(
                 message=f"Generating {'the conclusion' if is_conclusion else f'section {section_number}'} (attempt {attempt}/{MAX_SECTION_ATTEMPTS}).",
             )
             provider_role = "repair" if repair_anchor is not None else "generation"
+            if provider_role == "repair":
+                repair_attempts += 1
             response = generate_content_with_retry(
                 client,
                 current_prompt,
@@ -1048,19 +1053,36 @@ def generate_section(
                 narration = clean_response(response.text or "")
             else:
                 try:
-                    narration = apply_token_repair_response(
+                    narration, failed_token_repairs = apply_token_repair_response_partial(
                         repair_anchor,
                         repair_targets or [],
                         response.text or "",
                         publication_terms,
                     )
+                    repair_response_rejected = narration == repair_anchor
+                    if failed_token_repairs and not repair_response_rejected:
+                        print(
+                            f"{getattr(response, 'provider', 'AI provider')} repaired "
+                            f"{len(repair_targets or []) - len(failed_token_repairs)} of "
+                            f"{len(repair_targets or [])} token(s); "
+                            f"{len(failed_token_repairs)} invalid token(s) remain for the next provider.",
+                            flush=True,
+                        )
+                    elif failed_token_repairs:
+                        print(
+                            f"{getattr(response, 'provider', 'AI provider')} could not validate "
+                            f"any of {len(repair_targets or [])} token replacements; "
+                            f"first issue: {failed_token_repairs[0].get('repair_error', 'invalid replacement')}.",
+                            flush=True,
+                        )
                 except ValueError as exc:
-                    # Do not let an invalid response replace or rewrite the saved draft.
+                    # A malformed response array cannot be safely aligned to targets.
                     narration = repair_anchor
                     repair_response_rejected = True
                     print(
                         f"{getattr(response, 'provider', 'AI provider')} returned an invalid "
-                        f"token-only repair ({type(exc).__name__}); the existing section is unchanged.",
+                        f"token-only repair ({type(exc).__name__}: {str(exc)[:180]}); "
+                        "the existing section is unchanged.",
                         flush=True,
                     )
         except Exception as exc:
@@ -1141,10 +1163,16 @@ def generate_section(
                 flush=True,
             )
 
+        if repair_anchor is not None and repair_attempts >= MAX_SECTION_REPAIR_ATTEMPTS:
+            raise RuntimeError(
+                f"Could not repair {label} {section_number} after "
+                f"{MAX_SECTION_REPAIR_ATTEMPTS} repair-provider responses: "
+                f"{', '.join(problems)}"
+            )
         if attempt >= MAX_SECTION_ATTEMPTS:
             raise RuntimeError(
                 f"Could not repair {label} {section_number} "
-                f"after {MAX_SECTION_ATTEMPTS} attempts: {', '.join(problems)}"
+                f"after {MAX_SECTION_ATTEMPTS} total attempts: {', '.join(problems)}"
             )
 
         # Keep successful fixes from earlier providers, but never splice an invalid
