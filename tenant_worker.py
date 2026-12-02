@@ -488,7 +488,7 @@ def workspace_narration_limits(
     if workspace_plan in {"admin", "lifetime"}:
         maximum_target = None
     elif workspace_plan in {"pro", "business"}:
-        maximum_target = 16000
+        maximum_target = 9000
     else:
         maximum_target = 5000
 
