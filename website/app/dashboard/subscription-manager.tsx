@@ -1,6 +1,36 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Script from "next/script";
+
+type FlutterwaveInlinePayment = {
+  id?: string | number;
+  transaction_id?: string | number;
+  tx_ref?: string;
+  status?: string;
+};
+
+type FlutterwaveInlineCheckout = {
+  public_key: string;
+  tx_ref: string;
+  amount: number;
+  currency: "KES";
+  payload_hash: string;
+  payment_options: "card, mpesa";
+  customer: { email: string };
+  customizations: { title: string; description: string };
+};
+
+type FlutterwaveInlineOptions = FlutterwaveInlineCheckout & {
+  callback: (payment: FlutterwaveInlinePayment) => void | Promise<void>;
+  onclose: (incomplete: boolean) => void;
+};
+
+declare global {
+  interface Window {
+    FlutterwaveCheckout?: (options: FlutterwaveInlineOptions) => { close: () => void };
+  }
+}
 
 type BillingStatus = {
   plan: "free" | "pro" | "admin" | "lifetime";
@@ -22,6 +52,7 @@ type BillingStatus = {
 
 export default function SubscriptionManager() {
   const [status, setStatus] = useState<BillingStatus | null>(null);
+  const [flutterwaveScriptReady, setFlutterwaveScriptReady] = useState(false);
   const [phone, setPhone] = useState("");
   const [promoCode, setPromoCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,28 +89,92 @@ export default function SubscriptionManager() {
   }, []);
 
   async function startFlutterwave(interval: "monthly" | "yearly") {
-    setBusy(true); setError(""); setNotice("");
+    setError(""); setNotice("");
+    if (!flutterwaveScriptReady || typeof window.FlutterwaveCheckout !== "function") {
+      setError("The secure payment window is still loading. Please try again.");
+      return;
+    }
+
+    setBusy(true);
     try {
       const response = await fetch("/api/billing/flutterwave", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ interval }),
       });
-      const data = await response.json();
-      if (!response.ok || data.success !== true || typeof data.checkout_url !== "string") {
-        throw new Error(data.error || "Could not open Flutterwave checkout.");
+      const data = await response.json() as {
+        success?: boolean;
+        error?: string;
+        checkout?: FlutterwaveInlineCheckout;
+      };
+      if (!response.ok || data.success !== true || !data.checkout) {
+        throw new Error(data.error || "Could not prepare the secure payment window.");
       }
-      const checkout = new URL(data.checkout_url);
-      const allowedHost = checkout.hostname === "checkout.sgmpayment.com" ||
-        checkout.hostname.endsWith(".flutterwave.com") ||
-        checkout.hostname.endsWith(".flutterwave.cloud") ||
-        checkout.hostname === "flutterwave.com";
-      if (checkout.protocol !== "https:" || !allowedHost) {
-        throw new Error("Flutterwave returned an invalid checkout address.");
-      }
-      window.location.assign(checkout.toString());
+
+      const checkout = data.checkout;
+      let modal: { close: () => void } | null = null;
+      let callbackHandled = false;
+
+      modal = window.FlutterwaveCheckout!({
+        ...checkout,
+        callback: async (payment) => {
+          callbackHandled = true;
+          const transactionId = payment.transaction_id ?? payment.id;
+          if (
+            String(payment.status || "").toLowerCase() !== "successful" ||
+            !transactionId ||
+            (payment.tx_ref && payment.tx_ref !== checkout.tx_ref)
+          ) {
+            setError("Flutterwave has not confirmed a successful payment. You can retry inside the payment window.");
+            return;
+          }
+
+          setNotice("Payment received. Podcasti is verifying it securely…");
+          try {
+            const confirmation = await fetch("/api/billing/flutterwave/confirm", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                tx_ref: checkout.tx_ref,
+                transaction_id: String(transactionId),
+              }),
+            });
+            const result = await confirmation.json() as {
+              success?: boolean;
+              error?: string;
+              message?: string;
+            };
+
+            modal?.close();
+            if (!confirmation.ok || result.success !== true) {
+              setNotice(result.error || "Payment was submitted. Do not pay again; refresh your subscription status while Podcasti completes verification.");
+              setBusy(false);
+              await refresh(true);
+              return;
+            }
+
+            setNotice(result.message || "Payment verified. Your Podcasti subscription is active.");
+            setBusy(false);
+            await refresh(true);
+          } catch {
+            modal?.close();
+            setNotice("Payment was submitted to Flutterwave. Do not pay again; refresh your subscription status while Podcasti confirms it.");
+            setBusy(false);
+            await refresh(true);
+          }
+        },
+        onclose: (incomplete) => {
+          if (!callbackHandled) {
+            setBusy(false);
+            setNotice(incomplete
+              ? "Payment window closed. No subscription was activated. You can reopen checkout whenever you're ready."
+              : "Payment window closed. Refresh your subscription status to check for a payment confirmation.");
+            void refresh(true);
+          }
+        },
+      });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not open Flutterwave checkout.");
+      setError(cause instanceof Error ? cause.message : "Could not open the secure payment window.");
       setBusy(false);
     }
   }
@@ -147,6 +242,12 @@ export default function SubscriptionManager() {
     : null;
 
   return (
+    <>
+    <Script
+      src="https://checkout.flutterwave.com/v3.js"
+      strategy="afterInteractive"
+      onReady={() => setFlutterwaveScriptReady(true)}
+    />
     <section className="dash-main">
       <div className="dash-top">
         <div><p className="section-kicker">ACCOUNT</p><h1>Subscription</h1><p>Manage your Podcasti plan, usage and renewal.</p></div>
@@ -222,7 +323,7 @@ export default function SubscriptionManager() {
                 )}
                 <ul><li>Up to 6 episodes per day</li><li>180 episodes per rolling 30 days</li><li>20 RSS feeds</li><li>Set a minimum narration target up to 9,000 characters; complete scripts may be longer</li><li>All customer voices (Heart and Michael are Admin-only)</li><li>Automatic scheduling and manual runs</li></ul>
                 <div className="integration-actions">
-                  {status.flutterwave_ready && <button className="btn btn-primary" disabled={busy} onClick={() => void startFlutterwave("monthly")}>Pay by Card or M-Pesa</button>}
+                  {status.flutterwave_ready && <button className="btn btn-primary" disabled={busy || !flutterwaveScriptReady} onClick={() => void startFlutterwave("monthly")}>{busy ? "Preparing secure checkout…" : "Pay by Card or M-Pesa"}</button>}
                   {status.mpesa_ready && <button className="btn btn-outline" disabled={busy || !phone.trim()} onClick={() => void startPayment("monthly")}>Pay directly with M-Pesa</button>}
                 </div>
               </article>
@@ -233,7 +334,7 @@ export default function SubscriptionManager() {
                 <div className="price">KSh 25,000 <small>/ year</small></div>
                 <ul><li>Everything in Monthly</li><li>12 months of access</li><li>Equivalent to about KSh 2,083 per month</li><li>Renew manually by card or M-Pesa when your year ends</li></ul>
                 <div className="integration-actions">
-                  {status.flutterwave_ready && <button className="btn btn-primary" disabled={busy} onClick={() => void startFlutterwave("yearly")}>Pay by Card or M-Pesa</button>}
+                  {status.flutterwave_ready && <button className="btn btn-primary" disabled={busy || !flutterwaveScriptReady} onClick={() => void startFlutterwave("yearly")}>{busy ? "Preparing secure checkout…" : "Pay by Card or M-Pesa"}</button>}
                   {status.mpesa_ready && <button className="btn btn-outline" disabled={busy || !phone.trim()} onClick={() => void startPayment("yearly")}>Pay directly with M-Pesa</button>}
                 </div>
               </article>
@@ -244,7 +345,7 @@ export default function SubscriptionManager() {
               </label>
               {!status.flutterwave_ready && !status.mpesa_ready && <p className="auth-notice">Online payments are not configured yet. The administrator must configure a Flutterwave V3 Secret Key or Safaricom Daraja credentials in Cloudflare.</p>}
               
-              {status.flutterwave_ready && <p className="microcopy">Flutterwave opens a secure hosted checkout where you can choose Visa, Mastercard or M-Pesa. Podcasti activates your subscription only after webhook or callback confirmation and server-side transaction verification.</p>}
+              {status.flutterwave_ready && <p className="microcopy">Choose Visa, Mastercard or M-Pesa in a secure payment window without leaving Podcasti. Subscription access is activated only after server-side payment verification.</p>}
               {status.mpesa_ready && <p className="microcopy">Direct Safaricom M-Pesa STK checkout is also available when configured.</p>}
             </div>
             {status.pending_payment && <div className="auth-notice" style={{ marginTop: 16 }}>
@@ -263,5 +364,6 @@ export default function SubscriptionManager() {
         {status.plan !== "admin" && status.plan !== "lifetime" && <p className="microcopy">Payments can be completed by Visa, Mastercard or M-Pesa through Flutterwave V3 hosted checkout, or directly through Safaricom M-Pesa where configured. Monthly and yearly subscriptions are renewed by starting another payment; automatic recurring deductions are not enabled.</p>}
       </>}
     </section>
+    </>
   );
 }
