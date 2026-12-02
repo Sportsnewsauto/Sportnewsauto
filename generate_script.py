@@ -1005,8 +1005,6 @@ def generate_section(
 
     label = "conclusion" if is_conclusion else "section"
     attempt = 0
-    number_repair_anchor = None
-    number_repair_problems = []
     repair_anchor = None
     repair_targets = None
     repair_problems = []
@@ -1106,27 +1104,10 @@ def generate_section(
                 flush=True,
             )
 
-        if repair_response_rejected:
-            # The local policy cleanup may still have repaired a detected
-            # source attribution even when the AI response format was invalid.
-            problems = validate_narration(narration, publication_terms)
-        elif number_repair_anchor is not None:
-            if number_only_repair_preserves_text(number_repair_anchor, narration):
-                problems = validate_narration(narration, publication_terms)
-            else:
-                # Reject the entire patch if any non-numeric wording changed.
-                narration = repair_anchor or number_repair_anchor
-                problems = list(number_repair_problems)
-                repair_response_rejected = True
-                print(
-                    "Rejected a numbers-only repair that changed text outside the numeric expressions.",
-                    flush=True,
-                )
-        else:
-            problems = validate_narration(narration, publication_terms)
-            if is_numbers_only_repair(problems):
-                number_repair_anchor = narration
-                number_repair_problems = list(problems)
+        # Each replacement has already been validated and spliced only into
+        # its identified token span. Revalidate the whole narration so only
+        # the tokens that remain invalid are sent to the next provider.
+        problems = validate_narration(narration, publication_terms)
 
         if not problems:
             print(
