@@ -120,7 +120,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         workspace?.subscription_status === "active" &&
         expiry > Date.now()
       );
-      const planLimit = fullAccessWorkspace ? null : paidWorkspace ? 16000 : 5000;
+      const planLimit = fullAccessWorkspace ? null : paidWorkspace ? 9000 : 5000;
       const planDefault = 5000;
       setIsAdmin(fullAccessWorkspace);
       setIsPaid(paidWorkspace && !fullAccessWorkspace);
@@ -256,7 +256,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
               onChange={e => update("minimum_narration_characters", Number(e.target.value))}
             />
           </label>
-          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts can choose any minimum from 0 to 5,000 characters." : scriptLimit === 16000 ? "Pro and Business accounts can choose any minimum from 0 to 16,000 characters." : "Admin and Lifetime accounts can choose any non-negative minimum; there is no plan-imposed upper limit."} The number you select is the minimum length for the complete episode, not a maximum. The final script may be longer when needed for a complete episode. There is no separate episode-length ceiling or per-section character cap. Each workspace saves its own target. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
+          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts can choose any minimum from 0 to 5,000 characters." : scriptLimit === 9000 ? "Pro and Business accounts can choose any minimum from 0 to 9,000 characters." : "Admin and Lifetime accounts can choose any non-negative minimum; there is no plan-imposed upper limit."} The number you select is the minimum length for the complete episode, not a maximum. The final script may be longer when needed for a complete episode. There is no separate episode-length ceiling or per-section character cap. Each workspace saves its own target. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
         </>}
         {section === "audio-settings" && <>
           <label>Text-to-speech provider<input value="Podcasti (provided by platform)" readOnly /></label>
