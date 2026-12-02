@@ -4,6 +4,7 @@ import unittest
 from script_section_repair import (
     apply_sentence_repair_response,
     apply_token_repair_response,
+    apply_token_repair_response_partial,
     build_section_repair_prompt,
     build_sentence_repair_prompt,
     build_token_repair_prompt,
@@ -270,6 +271,43 @@ class ScriptSectionRepairPromptTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "not another acronym"):
             apply_token_repair_response(draft, acronym_targets, '["USA"]')
+
+    def test_partial_token_repair_keeps_valid_fixes_and_returns_only_failed_tokens(self):
+        draft = "The US team won 3-1 and scored 2 goals."
+        problems = [
+            "an uppercase acronym or initialism was found",
+            "numeric digits were found instead of spoken number wording",
+        ]
+        targets = find_token_repair_targets(draft, problems)
+        repaired, failed = apply_token_repair_response_partial(
+            draft,
+            targets,
+            '["United States", "3-1", "two"]',
+        )
+
+        self.assertEqual(
+            repaired,
+            "The United States team won 3-1 and scored two goals.",
+        )
+        self.assertEqual([item["original"] for item in failed], ["3-1"])
+        remaining = find_token_repair_targets(repaired, problems)
+        self.assertEqual([item["original"] for item in remaining], ["3-1"])
+
+    def test_partial_token_repair_does_not_apply_ambiguous_or_malformed_batches(self):
+        draft = "The US team won 3-1."
+        targets = find_token_repair_targets(
+            draft,
+            [
+                "an uppercase acronym or initialism was found",
+                "numeric digits were found instead of spoken number wording",
+            ],
+        )
+        with self.assertRaisesRegex(ValueError, "wrong number"):
+            apply_token_repair_response_partial(
+                draft,
+                targets,
+                '["United States"]',
+            )
 
     def test_token_patch_rejects_a_full_sentence_in_place_of_one_token(self):
         draft = "The US team won today."
