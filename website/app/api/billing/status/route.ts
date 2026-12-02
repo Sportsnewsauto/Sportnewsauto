@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient, isMpesaConfigured } from "@/lib/server/supabase-admin";
 import { isFlutterwaveConfigured } from "@/lib/server/flutterwave";
+import { canUseMonthlyIntroOffer } from "@/lib/server/subscription-pricing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export async function GET() {
 
   const { data: workspace, error } = await supabase
     .from("workspaces")
-    .select("plan,subscription_interval,subscription_status,subscription_expires_at,daily_episode_limit,monthly_episode_limit,timezone")
+    .select("plan,subscription_interval,subscription_status,subscription_started_at,subscription_expires_at,daily_episode_limit,monthly_episode_limit,timezone")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -38,6 +39,22 @@ export async function GET() {
     ? Math.max(0, Math.ceil((expiry - now) / 86400000))
     : null;
 
+  const hasAdminCredentials = Boolean(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const admin = hasAdminCredentials ? createAdminClient() : null;
+  let newCustomerOfferAvailable: boolean | null = null;
+  if (admin && !hasUnlimitedAccess) {
+    try {
+      newCustomerOfferAvailable = await canUseMonthlyIntroOffer(admin, user.id, {
+        plan: workspace.plan,
+        subscription_started_at: workspace.subscription_started_at,
+      });
+    } catch {
+      // null tells the UI that the server could not confirm the offer state.
+      // Checkout independently verifies eligibility before creating a charge.
+      newCustomerOfferAvailable = null;
+    }
+  }
+
   const thirtyDaysAgo = new Date(now - 30 * 86400000).toISOString();
   const [feedCount, freeEpisodeCount, episode30Count, todayCount] = await Promise.all([
     supabase.from("news_feeds").select("id", { count: "exact", head: true }).eq("owner_id", user.id),
@@ -54,9 +71,8 @@ export async function GET() {
   ]);
 
   let pendingPayment: Record<string, unknown> | null = null;
-  if (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  if (admin) {
     try {
-      const admin = createAdminClient();
       const { data } = await admin.from("billing_payments")
         .select("id,plan_interval,amount_ksh,status,payment_provider,created_at,result_description")
         .eq("owner_id", user.id)
@@ -77,6 +93,7 @@ export async function GET() {
     subscription_status: hasUnlimitedAccess ? "active" : isPaid ? "active" : "inactive",
     subscription_expires_at: hasUnlimitedAccess ? null : workspace.subscription_expires_at,
     days_remaining: daysRemaining,
+    new_customer_offer_available: newCustomerOfferAvailable,
     usage: {
       feeds: feedCount.count ?? 0,
       feeds_limit: hasUnlimitedAccess ? null : isPaid ? 20 : 2,
