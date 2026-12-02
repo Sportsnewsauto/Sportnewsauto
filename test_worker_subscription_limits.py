@@ -185,27 +185,21 @@ class SubscriptionEntitlementTests(unittest.TestCase):
         self.assertEqual(len(tenant_worker.workspace_feeds_for_plan(feeds, "pro")), 4)
         self.assertEqual(len(tenant_worker.workspace_feeds_for_plan(feeds, "admin")), 4)
 
-    def test_pro_and_business_targets_are_user_selected_up_to_sixteen_thousand(self):
+    def test_pro_and_business_targets_are_user_selected_up_to_nine_thousand(self):
         for plan in ("pro", "business"):
-            with self.subTest(plan=plan):
-                self.assertEqual(
-                    tenant_worker.workspace_narration_limits(
-                        {"minimum_narration_characters": 12000}, plan
-                    ),
-                    (12000, 12000, None),
-                )
-                self.assertEqual(
-                    tenant_worker.workspace_narration_limits(
-                        {"minimum_narration_characters": 25000}, plan
-                    ),
-                    (16000, 16000, None),
-                )
-                self.assertEqual(
-                    tenant_worker.workspace_narration_limits(
-                        {"minimum_narration_characters": 0}, plan
-                    ),
-                    (0, 0, None),
-                )
+            for selected_target, expected_target in (
+                (9000, 9000),
+                (12000, 9000),
+                (25000, 9000),
+                (0, 0),
+            ):
+                with self.subTest(plan=plan, selected_target=selected_target):
+                    self.assertEqual(
+                        tenant_worker.workspace_narration_limits(
+                            {"minimum_narration_characters": selected_target}, plan
+                        ),
+                        (expected_target, expected_target, None),
+                    )
 
     def test_admin_and_lifetime_targets_have_no_plan_imposed_ceiling(self):
         for plan in ("admin", "lifetime"):
