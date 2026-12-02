@@ -343,8 +343,7 @@ export default function SubscriptionManager() {
               <label>M-Pesa phone number (only needed for direct Safaricom M-Pesa)
                 <input inputMode="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="0712345678" />
               </label>
-              {!status.flutterwave_ready && !status.mpesa_ready && <p className="auth-notice">Online payments are not configured yet. The administrator must configure a Flutterwave V3 Secret Key or Safaricom Daraja credentials in Cloudflare.</p>}
-              
+              {!status.flutterwave_ready && <p className="microcopy">Card and Flutterwave M-Pesa checkout requires the Flutterwave V3 Public Key, Secret Key and Webhook Hash in the Cloudflare Worker settings.</p>}
               {status.flutterwave_ready && <p className="microcopy">Choose Visa, Mastercard or M-Pesa in a secure payment window without leaving Podcasti. Subscription access is activated only after server-side payment verification.</p>}
               {status.mpesa_ready && <p className="microcopy">Direct Safaricom M-Pesa STK checkout is also available when configured.</p>}
             </div>
@@ -361,7 +360,7 @@ export default function SubscriptionManager() {
             <p>One successful lifetime episode, up to 5,000 script characters per episode, two RSS feeds, one voice (Bella), and no recurring schedule. Free access does not renew automatically.</p>
           </div>}
         </>}
-        {status.plan !== "admin" && status.plan !== "lifetime" && <p className="microcopy">Payments can be completed by Visa, Mastercard or M-Pesa through Flutterwave V3 hosted checkout, or directly through Safaricom M-Pesa where configured. Monthly and yearly subscriptions are renewed by starting another payment; automatic recurring deductions are not enabled.</p>}
+        {status.plan !== "admin" && status.plan !== "lifetime" && <p className="microcopy">Visa, Mastercard and Flutterwave M-Pesa checkout open over this page so customers remain on Podcasti. Direct Safaricom M-Pesa uses an STK prompt on the customer's phone. Monthly and yearly subscriptions are renewed manually; automatic recurring deductions are not enabled.</p>}
       </>}
     </section>
     </>
