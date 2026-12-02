@@ -973,7 +973,6 @@ no plan-imposed character limit for an individual section.
 SECTION LENGTH
 Write only as much as needed to develop this section meaningfully. Do not
 repeat information or add irrelevant material merely to increase length.
-{""}
 
 SECTION STATUS
 {"This is the final section. Conclude the complete episode naturally and meaningfully, without inventing future developments." if is_conclusion else "This is a continuing section. Add a distinct and valuable dimension without concluding the complete episode."}
@@ -1208,8 +1207,9 @@ def narration_generation_budget(
     """Use the user-selected target as a floor; impose no output or section ceiling."""
     if minimum_total < 0 or target_total < minimum_total:
         raise ValueError("Narration target must be non-negative and at least the required minimum.")
-    if maximum_total is not None and target_total > maximum_total:
-        raise ValueError("Narration target exceeds the configured account maximum.")
+    # maximum_total is retained only for backwards-compatible call signatures.
+    # It is deliberately ignored: plan limits apply to the selectable target,
+    # never to the finished episode.
 
     # A zero target means no user-imposed minimum, not an empty episode.
     # Generate at least one body section and a complete conclusion.
@@ -1289,9 +1289,7 @@ def save_progress(
                 "target_narration_characters": int(
                     target_total if target_total is not None else MINIMUM_TOTAL_CHARACTERS
                 ),
-                "maximum_narration_characters": (
-                    int(maximum_total) if maximum_total is not None else None
-                ),
+                "maximum_narration_characters": None,
                 "sections": sections,
                 "conclusion_completed": bool(conclusion_completed),
             },
@@ -1332,12 +1330,6 @@ def save_final_files(story, sections, minimum_total, maximum_total=None):
             f"Final narration has {actual_length} characters. "
             f"At least {minimum_total} are required."
         )
-    if maximum_total is not None and actual_length > maximum_total:
-        raise RuntimeError(
-            f"Final narration has {actual_length} characters. "
-            f"The account limit is {maximum_total}; the script must be shortened before saving."
-        )
-
     script_parts = [
         "EPISODE_SCRIPT_METADATA:",
         f"Podcast category: {os.getenv('PODCAST_CATEGORY', 'General')}",
@@ -1425,14 +1417,12 @@ def main():
     minimum_total = int(
         configured_minimum if configured_minimum is not None else target_total
     )
-    configured_maximum = config.get("maximum_narration_characters")
-    maximum_total = int(configured_maximum) if configured_maximum is not None else None
-    if minimum_total < 0 or target_total < minimum_total or (
-        maximum_total is not None and target_total > maximum_total
-    ):
+    # Older worker payloads may still contain the previous plan-based ceiling.
+    # Ignore it: only the selected target is a minimum, never an output maximum.
+    maximum_total = None
+    if minimum_total < 0 or target_total < minimum_total:
         raise ValueError(
-            "Narration target must be non-negative and at least the required minimum; "
-            "an optional account maximum must not be exceeded."
+            "Narration target must be non-negative and at least the required minimum."
         )
     MINIMUM_TOTAL_CHARACTERS = minimum_total
     MAXIMUM_TOTAL_CHARACTERS = maximum_total
@@ -1494,22 +1484,6 @@ def main():
             )
 
     current_total = len("\n\n".join(completed).strip())
-    if (
-        maximum_total is not None
-        and previous_maximum_total is not None
-        and previous_maximum_total > maximum_total
-        and current_total > body_limit
-    ):
-        completed = truncate_sections_to_character_limit(completed, body_limit)
-        conclusion_completed = False
-        checkpoint_adjusted = True
-        current_total = len("\n\n".join(completed).strip())
-        print(
-            f"Adjusted an older checkpoint to the current {maximum_total:,}-character plan cap; "
-            "the final conclusion will be regenerated.",
-            flush=True,
-        )
-
     completed, reopened_conclusion = reopen_completed_conclusion_for_extension(
         completed, conclusion_completed, body_target
     )
@@ -1613,8 +1587,6 @@ def main():
             message="The account narration target has been reached. Generating the episode conclusion inside the remaining character budget.",
         )
         current_total = len("\n\n".join(completed))
-        max_conclusion_characters = None
-
         conclusion = generate_section(
             client=client,
             story=story,
