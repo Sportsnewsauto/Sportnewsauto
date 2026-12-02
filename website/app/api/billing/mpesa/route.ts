@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient, isMpesaConfigured, mpesaBaseUrl } from "@/lib/server/supabase-admin";
+import { canUseMonthlyIntroOffer, getSubscriptionCheckoutTerms } from "@/lib/server/subscription-pricing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,10 +63,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Choose Monthly or Yearly and enter a valid Kenyan M-Pesa number, for example 0712345678." }, { status: 400 });
   }
 
-  const amount = interval === "monthly" ? 3000 : 15000;
   const { data: workspace, error: workspaceError } = await supabase
     .from("workspaces")
-    .select("plan,subscription_status,subscription_expires_at")
+    .select("plan,subscription_started_at")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -77,6 +77,19 @@ export async function POST(request: NextRequest) {
   }
 
   const admin = createAdminClient();
+  let useMonthlyIntroOffer = false;
+  if (interval === "monthly") {
+    try {
+      useMonthlyIntroOffer = await canUseMonthlyIntroOffer(admin, user.id, {
+        plan: workspace.plan,
+        subscription_started_at: workspace.subscription_started_at,
+      });
+    } catch {
+      return NextResponse.json({ error: "Could not verify new-customer pricing. Please refresh and try again." }, { status: 503 });
+    }
+  }
+  const terms = getSubscriptionCheckoutTerms(interval, useMonthlyIntroOffer);
+  const { amountKsh: amount, durationMonths } = terms;
   const { data: pending } = await admin.from("billing_payments")
     .select("id,created_at")
     .eq("owner_id", user.id)
@@ -96,6 +109,7 @@ export async function POST(request: NextRequest) {
       owner_id: user.id,
       plan_interval: interval,
       amount_ksh: amount,
+      duration_months: durationMonths,
       phone_number: phone,
       status: "pending",
     })
@@ -147,7 +161,7 @@ export async function POST(request: NextRequest) {
         PhoneNumber: phone,
         CallBackURL: callbackUrl,
         AccountReference: "PODCASTI",
-        TransactionDesc: `Podcasti ${interval} subscription`,
+        TransactionDesc: terms.description,
       }),
       cache: "no-store",
     });
