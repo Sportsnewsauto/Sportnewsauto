@@ -30,23 +30,26 @@ def main():
         with CONFIG_FILE.open("r", encoding="utf-8") as file:
             config = json.load(file)
 
+    target_value = config.get(
+        "minimum_narration_characters",
+        MINIMUM_NARRATION_CHARACTERS,
+    )
     target_narration = int(
-        config.get("minimum_narration_characters", MINIMUM_NARRATION_CHARACTERS)
+        MINIMUM_NARRATION_CHARACTERS if target_value is None else target_value
     )
+    required_value = config.get("minimum_required_narration_characters")
     minimum_required = int(
-        config.get("minimum_required_narration_characters") or target_narration
+        target_narration if required_value is None else required_value
     )
-    maximum_allowed = int(config.get("maximum_narration_characters", 50000))
-    if not 5000 <= maximum_allowed <= 60000:
-        raise ValueError("maximum_narration_characters must be between 5000 and 60000.")
-    if not 5000 <= minimum_required <= maximum_allowed:
+    if target_narration < 0 or minimum_required < 0:
+        raise ValueError("Narration character targets must be non-negative.")
+    if minimum_required > target_narration:
         raise ValueError(
-            "minimum_required_narration_characters must be between 5000 and the workspace maximum."
+            "The selected narration target cannot be below the required minimum."
         )
-    if not minimum_required <= target_narration <= maximum_allowed:
-        raise ValueError(
-            "minimum_narration_characters must be a workspace target between the required floor and maximum."
-        )
+    # The maximum_narration_characters config field is intentionally ignored.
+    # It remains in older workspace configs/checkpoints, but the selected value
+    # is a minimum target and there is no plan-imposed output ceiling.
 
     script_text = SCRIPT_FILE.read_text(encoding="utf-8")
 
@@ -151,44 +154,11 @@ def main():
         )
 
     actual_length = len(narration_text)
-    was_trimmed_to_plan_limit = False
-    if actual_length > maximum_allowed:
-        # Trim at a sentence/word boundary while preserving the section list
-        # used by the generator checkpoint and downstream editorial agents.
-        trimmed_sections = []
-        remaining = maximum_allowed
-        for section in sections:
-            separator_size = 2 if trimmed_sections else 0
-            available = remaining - separator_size
-            if available <= 0:
-                break
-            if len(section) <= available:
-                trimmed_sections.append(section)
-                remaining -= separator_size + len(section)
-                continue
-            candidate = section[:available]
-            sentence_end = candidate.rfind(". ")
-            if sentence_end >= int(available * 0.75):
-                candidate = candidate[:sentence_end + 1].rstrip()
-            else:
-                word_end = candidate.rfind(" ")
-                if word_end <= 0:
-                    raise RuntimeError("Could not safely fit narration within the plan character limit.")
-                candidate = candidate[:word_end].rstrip()
-            if not candidate:
-                raise RuntimeError("Could not safely trim narration without creating an empty section.")
-            trimmed_sections.append(candidate)
-            break
-        sections = trimmed_sections
-        narration_text = "\n\n".join(sections).strip()
-        actual_length = len(narration_text)
-        was_trimmed_to_plan_limit = True
-        print(f"Trimmed narration to the plan maximum of {maximum_allowed} characters.", flush=True)
 
     print(f"Sections found: {len(sections)}", flush=True)
     print(f"Narration characters: {actual_length}", flush=True)
     print(f"Minimum required: {minimum_required}", flush=True)
-    print(f"Maximum allowed: {maximum_allowed}", flush=True)
+    print("Maximum allowed: unlimited", flush=True)
 
     if actual_length < minimum_required:
         raise RuntimeError(
@@ -215,7 +185,7 @@ def main():
             progress["current_narration_characters"] = actual_length
             progress["minimum_required_characters"] = minimum_required
             progress["target_narration_characters"] = target_narration
-            progress["maximum_narration_characters"] = maximum_allowed
+            progress["maximum_narration_characters"] = None
             temporary = progress_path.with_suffix(".tmp")
             temporary.write_text(
                 json.dumps(progress, ensure_ascii=False, indent=2),
@@ -229,7 +199,7 @@ def main():
         f"Podcast category: {os.getenv('PODCAST_CATEGORY', 'General')}",
         f"Required minimum narration characters: {minimum_required}",
         f"Workspace narration target: {target_narration}",
-        f"Maximum narration characters: {maximum_allowed}",
+        "Maximum narration characters: unlimited",
         f"Generated sections: {len(sections)}",
         "",
     ]
