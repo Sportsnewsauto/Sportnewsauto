@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 type BillingStatus = {
   plan: "free" | "pro" | "admin" | "lifetime";
   is_paid: boolean;
+  new_customer_offer_available: boolean | null;
   subscription_interval: "monthly" | "yearly" | null;
   subscription_expires_at: string | null;
   days_remaining: number | null;
@@ -180,7 +181,7 @@ export default function SubscriptionManager() {
 
         {status.plan !== "admin" && status.plan !== "lifetime" && <>
           <div className="panel">
-            <p className="section-kicker">50% LAUNCH OFFER</p>
+            <p className="section-kicker">NEW CUSTOMER INTRODUCTORY OFFER</p>
             <h2>Choose your Podcasti subscription</h2>
             <div className="section-form" style={{ marginTop: 20 }}>
               <label>Promo code
@@ -204,10 +205,22 @@ export default function SubscriptionManager() {
             <div className="pricing-grid subscription-pricing">
               <article className="plan">
                 <h3>Monthly</h3>
-                <p>Flexible monthly access. Renew each month when you need it.</p>
-                <div className="price">KSh 3,000 <small>/ month</small></div>
-                <p><del>KSh 6,000</del> · 50% off</p>
-                <ul><li>Up to 6 episodes per day</li><li>180 episodes per rolling 30 days</li><li>20 RSS feeds</li><li>Up to 50,000 script characters</li><li>All customer voices (Heart and Michael are Admin-only)</li><li>Automatic scheduling and manual runs</li></ul>
+                <p>Full podcast automation with manual monthly renewals.</p>
+                {status.new_customer_offer_available === true ? (
+                  <>
+                    <div className="price">KSh 4,500 <small>/ first 2 months</small></div>
+                    <p><del>KSh 6,000</del> · Save KSh 1,500 (25%)</p>
+                    <p className="microcopy">New customers only. After the introductory period, renew manually at KSh 3,000 per month.</p>
+                  </>
+                ) : status.new_customer_offer_available === false ? (
+                  <>
+                    <div className="price">KSh 3,000 <small>/ month</small></div>
+                    <p>Standard monthly renewal. Pay manually when your access expires.</p>
+                  </>
+                ) : (
+                  <p className="microcopy">New-customer pricing will be confirmed securely before checkout.</p>
+                )}
+                <ul><li>Up to 6 episodes per day</li><li>180 episodes per rolling 30 days</li><li>20 RSS feeds</li><li>Set a minimum narration target up to 9,000 characters; complete scripts may be longer</li><li>All customer voices (Heart and Michael are Admin-only)</li><li>Automatic scheduling and manual runs</li></ul>
                 <div className="integration-actions">
                   {status.flutterwave_ready && <button className="btn btn-primary" disabled={busy} onClick={() => void startFlutterwave("monthly")}>Pay by Card or M-Pesa</button>}
                   {status.mpesa_ready && <button className="btn btn-outline" disabled={busy || !phone.trim()} onClick={() => void startPayment("monthly")}>Pay directly with M-Pesa</button>}
@@ -217,9 +230,8 @@ export default function SubscriptionManager() {
                 <span className="eyebrow">BEST VALUE</span>
                 <h3 style={{ marginTop: 14 }}>Yearly</h3>
                 <p>One payment for 12 months of Podcasti access.</p>
-                <div className="price">KSh 15,000 <small>/ year</small></div>
-                <p><del>KSh 30,000</del> · 50% off</p>
-                <ul><li>Everything in Monthly</li><li>12 months of access</li><li>Equivalent to KSh 1,250 per month</li><li>Save KSh 21,000 versus 12 monthly payments</li></ul>
+                <div className="price">KSh 25,000 <small>/ year</small></div>
+                <ul><li>Everything in Monthly</li><li>12 months of access</li><li>Equivalent to about KSh 2,083 per month</li><li>Renew manually by card or M-Pesa when your year ends</li></ul>
                 <div className="integration-actions">
                   {status.flutterwave_ready && <button className="btn btn-primary" disabled={busy} onClick={() => void startFlutterwave("yearly")}>Pay by Card or M-Pesa</button>}
                   {status.mpesa_ready && <button className="btn btn-outline" disabled={busy || !phone.trim()} onClick={() => void startPayment("yearly")}>Pay directly with M-Pesa</button>}
