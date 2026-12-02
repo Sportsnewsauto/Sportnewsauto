@@ -15,7 +15,7 @@ NARRATION_FILE = OUTPUT_DIR / "narration.txt"
 CONFIG_FILE = ROOT / "config.json"
 STORY_FILE = ROOT / "output" / "selected_story.json"
 
-MINIMUM_NARRATION_CHARACTERS = 13500
+MINIMUM_NARRATION_CHARACTERS = 5000
 
 
 def main():
