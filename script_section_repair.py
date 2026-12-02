@@ -538,11 +538,11 @@ Return a valid JSON array of {len(targets)} strings only. Empty strings are allo
 """.strip()
 
 
-def parse_token_repair_response(
+def _parse_token_repair_items(
     response: str,
     targets: list[dict[str, object]],
-) -> list[str]:
-    """Parse a strict array of token replacements matching the target count."""
+) -> list[object]:
+    """Parse the response array without letting one bad item discard valid siblings."""
     if not isinstance(response, str) or not response.strip():
         raise ValueError("The AI returned an empty token-repair response.")
 
@@ -562,42 +562,51 @@ def parse_token_repair_response(
 
     if not isinstance(parsed, list) or len(parsed) != len(targets):
         raise ValueError("The AI returned the wrong number of token replacements.")
-
-    replacements: list[str] = []
-    for target, item in zip(targets, parsed):
-        if not isinstance(item, str):
-            raise ValueError("Each token replacement must be a string.")
-        replacement = item.strip()
-        kind = str(target.get("kind", ""))
-        if not replacement and kind != "publication":
-            raise ValueError("Only a publication attribution may be removed with an empty replacement.")
-        if "[[TARGET]]" in replacement or "[masked publication name]" in replacement.casefold():
-            raise ValueError("The AI returned an unrepaired target placeholder.")
-        if len(replacement) > 120 or len(replacement.split()) > 14 or re.search(r"[.!?]", replacement):
-            raise ValueError("The AI returned a phrase or sentence instead of a token replacement.")
-        if kind == "number":
-            if re.search(r"\d", replacement) or not re.search(r"[A-Za-z]", replacement):
-                raise ValueError("A numeric token replacement must use spoken words and contain no digits.")
-        elif kind in {"acronym", "abbreviation"}:
-            if (
-                not re.search(r"[A-Za-z]", replacement)
-                or re.search(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", replacement)
-                or re.search(r"\b(?:[A-Z]\.){2,}", replacement)
-            ):
-                raise ValueError("An abbreviation replacement must be spoken words, not another acronym.")
-        replacements.append(replacement)
-
-    return replacements
+    return parsed
 
 
-def apply_token_repair_response(
+def _validate_token_replacement(target: dict[str, object], item: object) -> str:
+    """Validate one replacement independently, without rejecting its batch siblings."""
+    if not isinstance(item, str):
+        raise ValueError("A token replacement must be a string.")
+
+    replacement = item.strip()
+    kind = str(target.get("kind", ""))
+    if not replacement and kind != "publication":
+        raise ValueError("Only a publication attribution may be removed with an empty replacement.")
+    if "[[TARGET]]" in replacement or "[masked publication name]" in replacement.casefold():
+        raise ValueError("The AI returned an unrepaired target placeholder.")
+    if len(replacement) > 120 or len(replacement.split()) > 14 or re.search(r"[.!?]", replacement):
+        raise ValueError("The AI returned a phrase or sentence instead of a token replacement.")
+    if kind == "number":
+        if re.search(r"\d", replacement) or not re.search(r"[A-Za-z]", replacement):
+            raise ValueError("A numeric token replacement must use spoken words and contain no digits.")
+    elif kind in {"acronym", "abbreviation"}:
+        if (
+            not re.search(r"[A-Za-z]", replacement)
+            or re.search(r"(?<![A-Za-z])[A-Z]{2,8}(?![A-Za-z])", replacement)
+            or re.search(r"\b(?:[A-Z]\.){2,}", replacement)
+        ):
+            raise ValueError("An abbreviation replacement must be spoken words, not another acronym.")
+    return replacement
+
+
+def parse_token_repair_response(
+    response: str,
+    targets: list[dict[str, object]],
+) -> list[str]:
+    """Parse and strictly validate all token replacements."""
+    parsed = _parse_token_repair_items(response, targets)
+    return [
+        _validate_token_replacement(target, item)
+        for target, item in zip(targets, parsed)
+    ]
+
+
+def _validate_token_repair_positions(
     original_draft: str,
     targets: list[dict[str, object]],
-    response: str,
-    publication_terms: list[str] | tuple[str, ...] | set[str] | None = None,
-) -> str:
-    """Patch only the exact offending spans; all other source characters stay intact."""
-    replacements = parse_token_repair_response(response, targets)
+) -> None:
     ordered = sorted(targets, key=lambda item: int(item["start"]))
     previous_end = -1
     for target in ordered:
@@ -608,14 +617,67 @@ def apply_token_repair_response(
             raise ValueError("The narration changed after token positions were identified.")
         previous_end = end
 
-    repaired = original_draft
-    for target, replacement in reversed(list(zip(ordered, replacements))):
-        kind = str(target.get("kind", ""))
-        if kind == "publication" and publication_terms:
-            if find_publication_mentions(replacement, publication_terms):
+
+def apply_token_repair_response_partial(
+    original_draft: str,
+    targets: list[dict[str, object]],
+    response: str,
+    publication_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> tuple[str, list[dict[str, object]]]:
+    """Apply every valid replacement and return only failed targets for the next provider.
+
+    The response array is aligned with the submitted target list. A malformed
+    array remains an all-or-nothing protocol failure, but an invalid individual
+    replacement no longer discards valid repairs for other tokens.
+    """
+    parsed = _parse_token_repair_items(response, targets)
+    _validate_token_repair_positions(original_draft, targets)
+
+    accepted: list[tuple[dict[str, object], str]] = []
+    failed: list[dict[str, object]] = []
+    for target, item in zip(targets, parsed):
+        try:
+            replacement = _validate_token_replacement(target, item)
+            if (
+                str(target.get("kind", "")) == "publication"
+                and publication_terms
+                and find_publication_mentions(replacement, publication_terms)
+            ):
                 raise ValueError("A publication-name replacement still contains a forbidden source name.")
+        except ValueError as exc:
+            rejected_target = dict(target)
+            rejected_target["repair_error"] = str(exc)
+            failed.append(rejected_target)
+        else:
+            accepted.append((target, replacement))
+
+    repaired = original_draft
+    for target, replacement in sorted(
+        accepted,
+        key=lambda pair: int(pair[0]["start"]),
+        reverse=True,
+    ):
         start, end = int(target["start"]), int(target["end"])
         repaired = repaired[:start] + replacement + repaired[end:]
+
+    return repaired, failed
+
+
+def apply_token_repair_response(
+    original_draft: str,
+    targets: list[dict[str, object]],
+    response: str,
+    publication_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> str:
+    """Patch only the exact offending spans; all other source characters stay intact."""
+    repaired, failed = apply_token_repair_response_partial(
+        original_draft,
+        targets,
+        response,
+        publication_terms,
+    )
+    if failed:
+        raise ValueError(str(failed[0].get("repair_error", "A token replacement was invalid.")))
     return repaired
 
 
