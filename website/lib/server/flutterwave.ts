@@ -40,12 +40,16 @@ function safeProviderMessage(value: unknown): string {
 }
 
 /**
- * V3 Standard uses one secret key for hosted card and M-Pesa checkout.
- * The webhook hash is also required so successful payments can be verified
- * before Podcasti activates a subscription.
+ * The Flutterwave V3 secret key and webhook hash are required for server-side
+ * transaction verification before Podcasti activates a subscription.
  */
 export function isFlutterwaveConfigured() {
   return Boolean(secretKey() && process.env.FLUTTERWAVE_WEBHOOK_HASH?.trim());
+}
+
+/** Inline checkout requires a separate public key; it is safe to send to the browser. */
+export function isFlutterwaveInlineConfigured() {
+  return isFlutterwaveConfigured() && Boolean(process.env.FLUTTERWAVE_PUBLIC_KEY?.trim());
 }
 
 export async function flutterwaveV3Request<T>(

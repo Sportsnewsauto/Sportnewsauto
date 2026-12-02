@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient, isMpesaConfigured } from "@/lib/server/supabase-admin";
-import { isFlutterwaveConfigured } from "@/lib/server/flutterwave";
+import { isFlutterwaveInlineConfigured } from "@/lib/server/flutterwave";
 import { canUseMonthlyIntroOffer } from "@/lib/server/subscription-pricing";
 
 export const runtime = "nodejs";
@@ -106,7 +106,7 @@ export async function GET() {
       episodes_daily_limit: hasUnlimitedAccess ? null : isPaid ? 6 : null,
     },
     mpesa_ready: isMpesaConfigured() && Boolean(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY),
-    flutterwave_ready: isFlutterwaveConfigured() && Boolean(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY),
+    flutterwave_ready: isFlutterwaveInlineConfigured() && Boolean(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY),
     pending_payment: pendingPayment,
   }, { headers: { "Cache-Control": "no-store" } });
 }

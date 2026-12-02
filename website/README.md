@@ -5,7 +5,8 @@ Next.js 15 application for Podcasti, running on the Cloudflare Worker `sportnews
 ## Product decisions
 
 - Light theme.
-- Monthly and yearly subscription options with a free trial plan.
+- Monthly, new-customer introductory and yearly subscription options with a free plan.
+- Flutterwave Inline opens card and M-Pesa checkout in an overlay so the customer remains on the Podcasti page; Direct Safaricom M-Pesa uses an STK prompt.
 - Each account owns its Spreaker, Groq and Gemini credentials.
 - Platform-provided Podcasti text-to-speech service.
 - Automatic publishing or review-before-publishing.
@@ -29,6 +30,9 @@ Set production values in Cloudflare Dashboard → Workers & Pages → `sportnews
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 - `APP_BASE_URL` — `https://sportnewsauto.kingsleyke.workers.dev`
+- `FLUTTERWAVE_PUBLIC_KEY` — Flutterwave V3 Public Key for the on-site Inline checkout modal (safe to expose as a public key; keep it as a Cloudflare Worker variable, not in source code).
+- `FLUTTERWAVE_SECRET_KEY` — Flutterwave V3 Secret Key, stored as a Cloudflare Worker secret.
+- `FLUTTERWAVE_WEBHOOK_HASH` — the webhook verification hash, stored as a Cloudflare Worker secret.
 - `SPREAKER_REDIRECT_URI` — `https://sportnewsauto.kingsleyke.workers.dev/api/integrations/spreaker/callback`
 - `CREDENTIAL_ENCRYPTION_KEY` — server-only, base64-encoded 32-byte key for AES-256-GCM. Never prefix it with `NEXT_PUBLIC_`, commit it, or put it in browser code.
 - `GITHUB_APP_ID` — the App ID (not Client ID) of the GitHub App used to start the worker immediately and on the Cloudflare schedule.
@@ -97,6 +101,7 @@ In Supabase Authentication → URL Configuration, set the Site URL to `https://s
 - For each workspace, connect Spreaker, select a show, connect the chosen Groq or Gemini provider, enable news feeds and then explicitly enable scheduled generation. The Cloudflare Cron Trigger wakes the processor every five minutes; the workspace's saved 2/4/6/8-hour interval determines when an episode is actually queued. The worker enforces each account's daily and rolling 30-day allowance.
 - Accept Spreaker's Ad Exchange terms in the Spreaker account if you want Spreaker to use the submitted advertising cue points. Cue points are not the same as supplying your own ad audio or campaigns.
 - Configure reliable email delivery for password recovery and account notifications. The built-in Supabase email service has restrictive default sending limits.
-- Configure Safaricom Daraja sandbox/production credentials, the server-only Supabase secret key and public HTTPS callback URL before enabling M-Pesa subscriptions. A paid plan activates only after a verified Safaricom callback.
+- Configure Safaricom Daraja sandbox/production credentials, the server-only Supabase secret key and public HTTPS callback URL before enabling direct M-Pesa subscriptions.
+- Configure Flutterwave V3 Public Key, Secret Key and webhook hash in Cloudflare to enable the on-site Inline modal. It supports Visa, Mastercard and Kenyan M-Pesa. The browser callback posts the transaction reference to Podcasti for server-side verification; the signed-in user can only confirm their own payment. A paid plan activates only after a verified Safaricom callback.
 
 The legacy single-account workflow in `.github/workflows/podcast.yml` is manual-only and no longer scheduled. The multi-tenant GitHub Actions workflow is also manual-dispatch-only; Cloudflare owns the recurring trigger. Do not run both workflows for the same Spreaker show or put multiple users' credentials into the legacy workflow's shared repository secrets.
