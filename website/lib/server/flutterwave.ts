@@ -48,6 +48,11 @@ export function isFlutterwaveConfigured() {
   return Boolean(secretKey() && process.env.FLUTTERWAVE_WEBHOOK_HASH?.trim());
 }
 
+/** Inline checkout requires a separate public key; it is safe to send to the browser. */
+export function isFlutterwaveInlineConfigured() {
+  return isFlutterwaveConfigured() && Boolean(process.env.FLUTTERWAVE_PUBLIC_KEY?.trim());
+}
+
 export async function flutterwaveV3Request<T>(
   path: string,
   options: RequestOptions = {},
