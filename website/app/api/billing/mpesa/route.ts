@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
 
   const { data: workspace, error: workspaceError } = await supabase
     .from("workspaces")
-    .select("plan,subscription_started_at")
+    .select("plan")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -80,10 +80,7 @@ export async function POST(request: NextRequest) {
   let useMonthlyIntroOffer = false;
   if (interval === "monthly") {
     try {
-      useMonthlyIntroOffer = await canUseMonthlyIntroOffer(admin, user.id, {
-        plan: workspace.plan,
-        subscription_started_at: workspace.subscription_started_at,
-      });
+      useMonthlyIntroOffer = await canUseMonthlyIntroOffer(admin, user.id);
     } catch {
       return NextResponse.json({ error: "Could not verify new-customer pricing. Please refresh and try again." }, { status: 503 });
     }
