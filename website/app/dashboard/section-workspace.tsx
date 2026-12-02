@@ -244,7 +244,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
       <div className="dash-top"><div><p className="section-kicker">WORKSPACE</p><h1>{info.title}</h1><p>{info.intro}</p></div><span className="pill">Configuration</span></div>
       <form className="panel section-form" onSubmit={save}>
         {section === "ai-configuration" && <>
-          <label>Script length (characters)
+          <label>Minimum script length (characters)
             <input
               type="number"
               inputMode="numeric"
