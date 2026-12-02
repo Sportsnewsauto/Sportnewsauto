@@ -31,7 +31,7 @@ const defaultSettings: WorkspaceSettings = {
   country: "KE",
   spreaker_show_id: "",
   timezone: "Africa/Nairobi",
-  minimum_narration_characters: 6000,
+  minimum_narration_characters: 5000,
   tts_provider: "kokoro",
   tts_voice: "af_bella",
   publishing_mode: "automatic",
@@ -103,8 +103,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
   const [error, setError] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
-  const [scriptLimit, setScriptLimit] = useState(5000);
-  const [scriptMinimum, setScriptMinimum] = useState(5000);
+  const [scriptLimit, setScriptLimit] = useState<number | null>(5000);
 
   useEffect(() => {
     let active = true;
@@ -121,26 +120,23 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         workspace?.subscription_status === "active" &&
         expiry > Date.now()
       );
-      const planLimit = fullAccessWorkspace ? 60000 : paidWorkspace ? 25000 : 7500;
-      const planMinimum = fullAccessWorkspace ? 50000 : paidWorkspace ? 15000 : 5000;
-      const planDefault = fullAccessWorkspace ? 55000 : paidWorkspace ? 20000 : 6000;
+      const planLimit = fullAccessWorkspace ? null : paidWorkspace ? 16000 : 5000;
+      const planDefault = 5000;
       setIsAdmin(fullAccessWorkspace);
       setIsPaid(paidWorkspace && !fullAccessWorkspace);
-      setScriptMinimum(planMinimum);
       setScriptLimit(planLimit);
       if (error) {
         setError("Workspace settings are not available. Apply all Supabase migrations, including 0007 and 0008, then refresh this page.");
       } else if (data) {
         const savedVoice = typeof data.tts_voice === "string" ? data.tts_voice : defaultSettings.tts_voice;
         const voiceExists = PODCASTI_VOICES.some(voice => voice.id === savedVoice);
+        const parsedTarget = Number(data.minimum_narration_characters ?? planDefault);
+        const savedTarget = Number.isFinite(parsedTarget) ? Math.max(0, Math.trunc(parsedTarget)) : planDefault;
         const savedInterval = Number(data.publishing_interval_hours);
         setForm({
           ...defaultSettings,
           ...data,
-          minimum_narration_characters: Math.min(
-            Math.max(Number(data.minimum_narration_characters || planDefault), planMinimum),
-            planLimit,
-          ),
+          minimum_narration_characters: planLimit === null ? savedTarget : Math.min(savedTarget, planLimit),
           tts_voice: voiceExists && (fullAccessWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
           publishing_interval_hours: PUBLISHING_INTERVALS.includes(savedInterval as (typeof PUBLISHING_INTERVALS)[number])
             ? savedInterval
@@ -173,10 +169,12 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
     if (
       section === "ai-configuration" &&
       (!Number.isInteger(form.minimum_narration_characters) ||
-        form.minimum_narration_characters < scriptMinimum ||
-        form.minimum_narration_characters > scriptLimit)
+        form.minimum_narration_characters < 0 ||
+        (scriptLimit !== null && form.minimum_narration_characters > scriptLimit))
     ) {
-      setError(`Your current plan allows a script target from ${scriptMinimum.toLocaleString()} to ${scriptLimit.toLocaleString()} characters.`);
+      setError(scriptLimit === null
+        ? "Choose a non-negative whole-number minimum script target."
+        : `Your current plan allows a minimum script target from 0 to ${scriptLimit.toLocaleString()} characters.`);
       setSaving(false);
       return;
     }
@@ -246,19 +244,19 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
       <div className="dash-top"><div><p className="section-kicker">WORKSPACE</p><h1>{info.title}</h1><p>{info.intro}</p></div><span className="pill">Configuration</span></div>
       <form className="panel section-form" onSubmit={save}>
         {section === "ai-configuration" && <>
-          <label>Script length (characters)
+          <label>Minimum script length (characters)
             <input
               type="number"
               inputMode="numeric"
-              min={scriptMinimum}
-              max={scriptLimit}
-              step={500}
+              min={0}
+              max={scriptLimit ?? undefined}
+              step={1}
               required
               value={form.minimum_narration_characters}
               onChange={e => update("minimum_narration_characters", Number(e.target.value))}
             />
           </label>
-          <p className="microcopy">{scriptMinimum === 5000 ? "Free accounts require at least 5,000 narration characters. The default target is 6,000 and the hard maximum is 7,500 per episode; the one-lifetime-episode allowance is unchanged." : scriptMinimum === 15000 ? "Pro and Business accounts require at least 15,000 narration characters. The default target is 20,000 and the hard maximum is 25,000 per episode." : "Admin and Lifetime promotional accounts require at least 50,000 narration characters. The default target is 55,000 and the hard maximum is 60,000 per episode."} Podcasti reserves space for the conclusion and enforces the account maximum. Each workspace keeps its own target. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
+          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts can choose any minimum from 0 to 5,000 characters." : scriptLimit === 16000 ? "Pro and Business accounts can choose any minimum from 0 to 16,000 characters." : "Admin and Lifetime accounts can choose any non-negative minimum; there is no plan-imposed upper limit."} The number you select is the minimum length for the complete episode, not a maximum. The final script may be longer when needed for a complete episode. There is no separate episode-length ceiling or per-section character cap. Each workspace saves its own target. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
         </>}
         {section === "audio-settings" && <>
           <label>Text-to-speech provider<input value="Podcasti (provided by platform)" readOnly /></label>

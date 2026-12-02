@@ -47,8 +47,8 @@ MODEL = os.getenv(
     "gemini-3.5-flash-lite",
 )
 
-MINIMUM_TOTAL_CHARACTERS = 13500
-MAXIMUM_TOTAL_CHARACTERS = 60000
+MINIMUM_TOTAL_CHARACTERS = 0
+MAXIMUM_TOTAL_CHARACTERS = None
 MAX_PROVIDER_ATTEMPTS = 2
 MAX_SECTION_ATTEMPTS = 6
 
@@ -965,15 +965,14 @@ PREVIOUS SECTION CONTEXT
 
 CURRENT EPISODE LENGTH
 The narration currently contains {current_total} characters.
-The account's preferred narration target is {target_total or MINIMUM_TOTAL_CHARACTERS}
-characters. The final narration must contain at least
-{MINIMUM_TOTAL_CHARACTERS} characters and must never exceed
-{MAXIMUM_TOTAL_CHARACTERS} characters.
+The user's selected minimum narration target is {target_total if target_total is not None else MINIMUM_TOTAL_CHARACTERS}
+characters. The complete episode must reach at least this many narration
+characters. There is no plan-imposed maximum for the complete episode and
+no plan-imposed character limit for an individual section.
 
 SECTION LENGTH
 Write only as much as needed to develop this section meaningfully. Do not
 repeat information or add irrelevant material merely to increase length.
-{f"Hard section limit: do not return more than {max_section_characters} characters, including spaces. Aim close to this limit only when the material supports it." if max_section_characters is not None else ""}
 
 SECTION STATUS
 {"This is the final section. Conclude the complete episode naturally and meaningfully, without inventing future developments." if is_conclusion else "This is a continuing section. Add a distinct and valuable dimension without concluding the complete episode."}
@@ -1203,27 +1202,18 @@ def truncate_narration_to_sentence_boundary(text, maximum_characters):
 def narration_generation_budget(
     minimum_total: int,
     target_total: int,
-    maximum_total: int,
-) -> tuple[int, int, int]:
-    """Return body target, body ceiling, and reserved conclusion budget."""
-    if not minimum_total <= target_total <= maximum_total:
-        raise ValueError("Narration target must sit between the required minimum and hard maximum.")
+    maximum_total: int | None = None,
+) -> tuple[int, None, int]:
+    """Use the user-selected target as a floor; impose no output or section ceiling."""
+    if minimum_total < 0 or target_total < minimum_total:
+        raise ValueError("Narration target must be non-negative and at least the required minimum.")
+    # maximum_total is retained only for backwards-compatible call signatures.
+    # It is deliberately ignored: plan limits apply to the selectable target,
+    # never to the finished episode.
 
-    if minimum_total >= 50000:
-        reserve, buffer, target_backoff = 2500, 2000, 500
-    elif minimum_total >= 15000:
-        reserve, buffer, target_backoff = 2000, 1000, 500
-    else:
-        reserve, buffer, target_backoff = 1000, 500, 250
-
-    available_headroom = maximum_total - minimum_total
-    reserve = min(reserve, max(0, available_headroom // 2))
-    body_limit = maximum_total - reserve
-    body_target = min(
-        body_limit,
-        max(minimum_total + buffer, target_total - target_backoff),
-    )
-    return max(minimum_total, body_target), body_limit, reserve
+    # A zero target means no user-imposed minimum, not an empty episode.
+    # Generate at least one body section and a complete conclusion.
+    return max(1, target_total), None, 0
 
 
 def reopen_completed_conclusion_for_extension(
@@ -1293,9 +1283,13 @@ def save_progress(
                 "headline": story.get("title", ""),
                 "completed_sections": len(sections),
                 "current_narration_characters": len(narration),
-                "minimum_required_characters": int(minimum_total or MINIMUM_TOTAL_CHARACTERS),
-                "target_narration_characters": int(target_total or MINIMUM_TOTAL_CHARACTERS),
-                "maximum_narration_characters": int(maximum_total or MAXIMUM_TOTAL_CHARACTERS),
+                "minimum_required_characters": int(
+                    minimum_total if minimum_total is not None else MINIMUM_TOTAL_CHARACTERS
+                ),
+                "target_narration_characters": int(
+                    target_total if target_total is not None else MINIMUM_TOTAL_CHARACTERS
+                ),
+                "maximum_narration_characters": None,
                 "sections": sections,
                 "conclusion_completed": bool(conclusion_completed),
             },
@@ -1336,12 +1330,6 @@ def save_final_files(story, sections, minimum_total, maximum_total=None):
             f"Final narration has {actual_length} characters. "
             f"At least {minimum_total} are required."
         )
-    if maximum_total is not None and actual_length > maximum_total:
-        raise RuntimeError(
-            f"Final narration has {actual_length} characters. "
-            f"The account limit is {maximum_total}; the script must be shortened before saving."
-        )
-
     script_parts = [
         "EPISODE_SCRIPT_METADATA:",
         f"Podcast category: {os.getenv('PODCAST_CATEGORY', 'General')}",
@@ -1424,15 +1412,17 @@ def main():
         raise ValueError("The selected story has no headline.")
 
     global MINIMUM_TOTAL_CHARACTERS, MAXIMUM_TOTAL_CHARACTERS
-    target_total = int(config.get("minimum_narration_characters", 13500))
+    target_total = int(config.get("minimum_narration_characters", 5000))
+    configured_minimum = config.get("minimum_required_narration_characters")
     minimum_total = int(
-        config.get("minimum_required_narration_characters") or target_total
+        configured_minimum if configured_minimum is not None else target_total
     )
-    maximum_total = int(config.get("maximum_narration_characters") or max(60000, target_total))
-    if not 5000 <= minimum_total <= target_total <= maximum_total <= 60000:
+    # Older worker payloads may still contain the previous plan-based ceiling.
+    # Ignore it: only the selected target is a minimum, never an output maximum.
+    maximum_total = None
+    if minimum_total < 0 or target_total < minimum_total:
         raise ValueError(
-            "Narration limits must satisfy 5,000 <= required minimum <= account target "
-            "<= maximum <= 60,000 characters."
+            "Narration target must be non-negative and at least the required minimum."
         )
     MINIMUM_TOTAL_CHARACTERS = minimum_total
     MAXIMUM_TOTAL_CHARACTERS = maximum_total
@@ -1449,19 +1439,21 @@ def main():
     progress_file = OUTPUT_DIR / "sections_progress.json"
     completed = []
     conclusion_completed = False
-    previous_maximum_total = maximum_total
+    previous_maximum_total = None
     checkpoint_adjusted = False
     if progress_file.exists():
         try:
             saved_progress = read_json(progress_file)
             if isinstance(saved_progress, dict):
                 try:
-                    previous_maximum_total = int(
-                        saved_progress.get("previous_maximum_narration_characters")
-                        or maximum_total
+                    saved_previous_maximum = saved_progress.get("previous_maximum_narration_characters")
+                    previous_maximum_total = (
+                        int(saved_previous_maximum)
+                        if saved_previous_maximum is not None
+                        else None
                     )
                 except (TypeError, ValueError):
-                    previous_maximum_total = maximum_total
+                    previous_maximum_total = None
             if (
                 isinstance(saved_progress, dict)
                 and saved_progress.get("headline") == story.get("title")
@@ -1492,17 +1484,6 @@ def main():
             )
 
     current_total = len("\n\n".join(completed).strip())
-    if previous_maximum_total > maximum_total and current_total > body_limit:
-        completed = truncate_sections_to_character_limit(completed, body_limit)
-        conclusion_completed = False
-        checkpoint_adjusted = True
-        current_total = len("\n\n".join(completed).strip())
-        print(
-            f"Adjusted an older checkpoint to the current {maximum_total:,}-character plan cap; "
-            "the final conclusion will be regenerated.",
-            flush=True,
-        )
-
     completed, reopened_conclusion = reopen_completed_conclusion_for_extension(
         completed, conclusion_completed, body_target
     )
@@ -1536,8 +1517,11 @@ def main():
     print(f"Story: {story['title']}", flush=True)
     print(f"Required final minimum: {minimum_total}", flush=True)
     print(f"Account narration target: {target_total}", flush=True)
-    print(f"Maximum narration: {maximum_total}", flush=True)
-    print("Per-section generation limit: up to 8,000 characters within the plan budget", flush=True)
+    print(
+        f"Maximum narration: {maximum_total if maximum_total is not None else 'no plan-imposed maximum'}",
+        flush=True,
+    )
+    print("Per-section character cap: none", flush=True)
     print("=" * 55, flush=True)
 
     while True:
@@ -1548,13 +1532,6 @@ def main():
             break
 
         section_number = len(completed) + 1
-        separator_characters = 2 if completed else 0
-        remaining_body_characters = body_limit - current_total - separator_characters
-        if remaining_body_characters <= 0:
-            raise RuntimeError(
-                "The narration reached its reserved body limit before the target was met."
-            )
-        max_section_characters = min(8000, remaining_body_characters)
 
         narration = generate_section(
             client=client,
@@ -1563,7 +1540,7 @@ def main():
             previous_summary=previous_summary,
             current_total=current_total,
             publication_terms=publication_terms,
-            max_characters=max_section_characters,
+            max_characters=None,
             target_total=target_total,
         )
 
@@ -1610,16 +1587,6 @@ def main():
             message="The account narration target has been reached. Generating the episode conclusion inside the remaining character budget.",
         )
         current_total = len("\n\n".join(completed))
-        max_conclusion_characters = min(
-            4000,
-            conclusion_reserve,
-            maximum_total - current_total - (2 if completed else 0),
-        )
-        if max_conclusion_characters <= 0:
-            raise RuntimeError(
-                "No character budget remains for the required episode conclusion."
-            )
-
         conclusion = generate_section(
             client=client,
             story=story,
@@ -1628,7 +1595,7 @@ def main():
             current_total=current_total,
             is_conclusion=True,
             publication_terms=publication_terms,
-            max_characters=max_conclusion_characters,
+            max_characters=None,
             target_total=target_total,
         )
 
