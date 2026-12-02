@@ -44,10 +44,7 @@ export async function GET() {
   let newCustomerOfferAvailable: boolean | null = null;
   if (admin && !hasUnlimitedAccess) {
     try {
-      newCustomerOfferAvailable = await canUseMonthlyIntroOffer(admin, user.id, {
-        plan: workspace.plan,
-        subscription_started_at: workspace.subscription_started_at,
-      });
+      newCustomerOfferAvailable = await canUseMonthlyIntroOffer(admin, user.id);
     } catch {
       // null tells the UI that the server could not confirm the offer state.
       // Checkout independently verifies eligibility before creating a charge.
@@ -76,7 +73,9 @@ export async function GET() {
       const { data } = await admin.from("billing_payments")
         .select("id,plan_interval,amount_ksh,status,payment_provider,created_at,result_description")
         .eq("owner_id", user.id)
-        .eq("status", "pending")
+         .eq("status", "pending")
+        .eq("payment_provider", "mpesa")
+        .not("checkout_request_id", "is", null)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();

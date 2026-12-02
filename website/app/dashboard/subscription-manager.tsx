@@ -125,7 +125,10 @@ export default function SubscriptionManager() {
             !transactionId ||
             (payment.tx_ref && payment.tx_ref !== checkout.tx_ref)
           ) {
-            setError("Flutterwave has not confirmed a successful payment. You can retry inside the payment window.");
+            modal?.close();
+            setBusy(false);
+            setError("This payment was not completed, so no subscription was activated. You can start a new payment whenever you are ready.");
+            void refresh(true);
             return;
           }
 
@@ -348,8 +351,7 @@ export default function SubscriptionManager() {
               {status.mpesa_ready && <p className="microcopy">Direct Safaricom M-Pesa STK checkout is also available when configured.</p>}
             </div>
             {status.pending_payment && <div className="auth-notice" style={{ marginTop: 16 }}>
-              {status.pending_payment.payment_provider === "flutterwave" ? "Flutterwave card or M-Pesa" : "Safaricom M-Pesa"} payment pending for the {status.pending_payment.plan_interval} plan (KSh {status.pending_payment.amount_ksh.toLocaleString()}). Complete the payment with Flutterwave or M-Pesa, then refresh this page to check the result.
-              {status.pending_payment.payment_provider === "flutterwave" && status.pending_payment.result_description && <p className="microcopy">{status.pending_payment.result_description}</p>}
+              A Safaricom M-Pesa payment prompt is still awaiting a result for the {status.pending_payment.plan_interval} plan (KSh {status.pending_payment.amount_ksh.toLocaleString()}). Check your phone for the STK prompt, or wait for Safaricom's callback before starting another direct M-Pesa request.
             </div>}
             <div className="integration-actions" style={{ marginTop: 14 }}>
               <button className="btn btn-outline" onClick={() => void refresh(true)} disabled={refreshing}>{refreshing ? "Refreshing…" : "Refresh payment status"}</button>
