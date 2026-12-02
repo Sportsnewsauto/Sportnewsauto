@@ -1,4 +1,4 @@
-"""Regression tests for account-scoped narration length limits."""
+"""Regression tests for user-selected narration length targets."""
 import json
 import os
 import sys
@@ -23,18 +23,24 @@ with patch.dict(sys.modules, {
 
 
 class NarrationLengthLimitTests(unittest.TestCase):
-    def test_each_plan_budget_reserves_conclusion_room_without_exceeding_its_cap(self):
+    def test_selected_target_is_a_minimum_without_a_plan_ceiling(self):
         self.assertEqual(
-            generate_script.narration_generation_budget(5000, 6000, 7500),
-            (5750, 6500, 1000),
+            generate_script.narration_generation_budget(5000, 5000, None),
+            (5000, None, 0),
         )
         self.assertEqual(
-            generate_script.narration_generation_budget(15000, 20000, 25000),
-            (19500, 23000, 2000),
+            generate_script.narration_generation_budget(16000, 16000, None),
+            (16000, None, 0),
         )
         self.assertEqual(
-            generate_script.narration_generation_budget(50000, 55000, 60000),
-            (54500, 57500, 2500),
+            generate_script.narration_generation_budget(100000, 100000, None),
+            (100000, None, 0),
+        )
+
+    def test_zero_target_still_generates_a_complete_episode(self):
+        self.assertEqual(
+            generate_script.narration_generation_budget(0, 0, None),
+            (1, None, 0),
         )
 
     def test_saved_conclusion_is_moved_to_the_end_when_target_increases(self):
@@ -44,39 +50,16 @@ class NarrationLengthLimitTests(unittest.TestCase):
         self.assertEqual(sections, ["Body section."])
         self.assertFalse(conclusion_done)
 
-    def test_saved_conclusion_is_kept_when_existing_script_already_reaches_body_target(self):
+    def test_saved_conclusion_is_kept_when_existing_script_already_reaches_target(self):
         original = ["Existing body and conclusion " * 100]
         sections, conclusion_done = generate_script.reopen_completed_conclusion_for_extension(
-            original, True, len("\n\n".join(original)) - 1
+            original, True, len("\\n\\n".join(original)) - 1
         )
         self.assertEqual(sections, original)
         self.assertTrue(conclusion_done)
 
-    def test_trimming_a_downgraded_checkpoint_preserves_the_hard_cap(self):
-        sections = generate_script.truncate_sections_to_character_limit(
-            ["First sentence. " * 1000], 7500
-        )
-        self.assertLessEqual(len("\n\n".join(sections)), 7500)
-        self.assertTrue(sections)
-        self.assertTrue(sections[-1].rstrip().endswith("."))
-
-    def test_truncation_keeps_complete_sentences_within_section_budget(self):
-        narration = "First sentence ends here. Second sentence must be removed."
-        result = generate_script.truncate_narration_to_sentence_boundary(
-            narration, len("First sentence ends here.") + 4
-        )
-        self.assertEqual(result, "First sentence ends here.")
-        self.assertLessEqual(len(result), len("First sentence ends here.") + 4)
-
-    def test_truncation_rejects_a_budget_that_cannot_hold_a_complete_sentence(self):
-        with self.assertRaisesRegex(RuntimeError, "no complete sentence"):
-            generate_script.truncate_narration_to_sentence_boundary(
-                "A very long sentence without an early stop.",
-                6,
-            )
-
-    def test_generate_section_respects_its_per_section_character_budget(self):
-        generated = "First sentence ends here. Second sentence must be removed."
+    def test_generate_section_has_no_additional_character_cap(self):
+        generated = "First sentence ends here. Second sentence remains in this section."
         with patch.object(
             generate_script,
             "generate_content_with_retry",
@@ -89,78 +72,69 @@ class NarrationLengthLimitTests(unittest.TestCase):
                 previous_summary="",
                 current_total=0,
                 publication_terms=[],
-                max_characters=len("First sentence ends here.") + 4,
-                target_total=55000,
+                max_characters=None,
+                target_total=5000,
             )
 
-        self.assertEqual(result, "First sentence ends here.")
-        self.assertLessEqual(len(result), len("First sentence ends here.") + 4)
+        self.assertEqual(result, generated)
 
-    def test_exact_fifty_thousand_characters_passes_the_final_floor(self):
+    def test_final_narration_must_reach_the_user_selected_minimum(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(generate_script, "OUTPUT_DIR", Path(temporary)):
+                with self.assertRaisesRegex(RuntimeError, "4990"):
+                    generate_script.save_final_files(
+                        {"title": "Test episode"},
+                        ["x" * 4990],
+                        5000,
+                        None,
+                    )
+
+    def test_final_narration_can_exceed_the_old_sixty_thousand_ceiling(self):
+        narration = "x" * 100001
         with tempfile.TemporaryDirectory() as temporary:
             with patch.object(generate_script, "OUTPUT_DIR", Path(temporary)):
                 generate_script.save_final_files(
                     {"title": "Test episode"},
-                    ["x" * 50000],
-                    50000,
-                    60000,
+                    [narration],
+                    5000,
+                    None,
                 )
                 self.assertEqual(
                     (Path(temporary) / "narration.txt").stat().st_size,
-                    50000,
+                    100001,
                 )
 
-    def test_49990_characters_still_fails_the_hard_minimum(self):
+    def test_zero_target_accepts_a_short_complete_episode(self):
         with tempfile.TemporaryDirectory() as temporary:
             with patch.object(generate_script, "OUTPUT_DIR", Path(temporary)):
-                with self.assertRaisesRegex(RuntimeError, "49990"):
-                    generate_script.save_final_files(
-                        {"title": "Test episode"},
-                        ["x" * 49990],
-                        50000,
-                        60000,
-                    )
+                generate_script.save_final_files(
+                    {"title": "Test episode"},
+                    ["A complete short episode."],
+                    0,
+                    None,
+                )
+                self.assertEqual(
+                    (Path(temporary) / "narration.txt").read_text(encoding="utf-8"),
+                    "A complete short episode.",
+                )
 
-    def test_extending_a_saved_narration_preserves_its_completed_conclusion_flag(self):
+    def test_progress_preserves_zero_target_and_unlimited_maximum(self):
         with tempfile.TemporaryDirectory() as temporary:
             progress_path = Path(temporary) / "sections_progress.json"
-            story = {"title": "Checkpoint story"}
-            generate_script.save_generation_section_progress(
+            generate_script.save_progress(
                 progress_path,
-                story,
-                ["Existing conclusion."],
-                conclusion_completed=True,
-                target_total=55000,
-                minimum_total=50000,
-                maximum_total=60000,
-            )
-            generate_script.save_generation_section_progress(
-                progress_path,
-                story,
-                ["Existing conclusion.", "Additional body section."],
-                conclusion_completed=True,
-                target_total=55000,
-                minimum_total=50000,
-                maximum_total=60000,
+                {"title": "Checkpoint story"},
+                ["Existing section."],
+                conclusion_completed=False,
+                target_total=0,
+                minimum_total=0,
+                maximum_total=None,
             )
             saved = json.loads(progress_path.read_text(encoding="utf-8"))
 
-        self.assertTrue(saved["conclusion_completed"])
-        self.assertEqual(saved["minimum_required_characters"], 50000)
-        self.assertEqual(saved["target_narration_characters"], 55000)
-        self.assertEqual(saved["maximum_narration_characters"], 60000)
-        self.assertEqual(len(saved["sections"]), 2)
-
-    def test_more_than_sixty_thousand_characters_is_rejected(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            with patch.object(generate_script, "OUTPUT_DIR", Path(temporary)):
-                with self.assertRaisesRegex(RuntimeError, "account limit is 60000"):
-                    generate_script.save_final_files(
-                        {"title": "Test episode"},
-                        ["x" * 60001],
-                        50000,
-                        60000,
-                    )
+        self.assertEqual(saved["minimum_required_characters"], 0)
+        self.assertEqual(saved["target_narration_characters"], 0)
+        self.assertIsNone(saved["maximum_narration_characters"])
 
 
 if __name__ == "__main__":
