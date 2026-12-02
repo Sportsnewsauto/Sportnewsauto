@@ -483,37 +483,45 @@ def workspace_episode_limits(workspace: dict[str, Any], workspace_plan: str) -> 
 
 def workspace_narration_limits(
     settings: dict[str, Any], workspace_plan: str
-) -> tuple[int, int, int]:
-    """Return this workspace's target, required floor, and hard ceiling."""
+) -> tuple[int, int, None]:
+    """Return the account's chosen minimum target; generated output has no plan ceiling."""
     if workspace_plan in {"admin", "lifetime"}:
-        minimum_required, default_target, maximum_allowed = 50000, 55000, 60000
+        maximum_target = None
     elif workspace_plan in {"pro", "business"}:
-        minimum_required, default_target, maximum_allowed = 15000, 20000, 25000
+        maximum_target = 16000
     else:
-        minimum_required, default_target, maximum_allowed = 5000, 6000, 7500
+        maximum_target = 5000
 
+    raw_target = settings.get("minimum_narration_characters")
     try:
-        target = int(settings.get("minimum_narration_characters") or default_target)
+        target = int(raw_target) if raw_target is not None else 5000
     except (TypeError, ValueError):
-        target = default_target
-    target = min(maximum_allowed, max(minimum_required, target))
-    return target, minimum_required, maximum_allowed
+        target = 5000
+
+    target = max(0, target)
+    if maximum_target is not None:
+        target = min(target, maximum_target)
+
+    # The user-selected value is the minimum narration length, not an
+    # episode or per-section maximum.
+    return target, target, None
 
 
 def rebase_generation_checkpoint_limits(
     checkpoint: dict[str, Any],
     target: int,
     minimum_required: int,
-    maximum_allowed: int,
+    maximum_allowed: int | None,
 ) -> dict[str, Any]:
-    """Keep accepted text, but replace stale limits with the workspace's current plan."""
+    """Keep accepted text and replace obsolete plan-based script ceilings."""
     rebased = dict(checkpoint)
+    previous_value = checkpoint.get("maximum_narration_characters")
     try:
-        previous_maximum = int(checkpoint.get("maximum_narration_characters") or maximum_allowed)
+        previous_maximum = int(previous_value) if previous_value is not None else None
     except (TypeError, ValueError):
-        previous_maximum = maximum_allowed
+        previous_maximum = None
 
-    if previous_maximum > maximum_allowed:
+    if maximum_allowed is not None and previous_maximum is not None and previous_maximum > maximum_allowed:
         rebased["previous_maximum_narration_characters"] = previous_maximum
     else:
         rebased.pop("previous_maximum_narration_characters", None)
@@ -1118,11 +1126,11 @@ def read_generation_checkpoint(
                     bool(progress.get("conclusion_completed"))
                     and len(sections) == len(raw_sections)
                 )
-                minimum_characters = int(
-                    progress.get("target_narration_characters")
-                    or progress.get("minimum_required_characters")
-                    or minimum_characters
-                )
+                saved_target = progress.get("target_narration_characters")
+                if saved_target is None:
+                    saved_target = progress.get("minimum_required_characters")
+                if saved_target is not None:
+                    minimum_characters = int(saved_target)
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             # save_progress writes the JSON file in place. Ignore a read that
             # happens midway through a write so an older durable checkpoint
@@ -1135,11 +1143,15 @@ def read_generation_checkpoint(
         "sections": sections,
         "minimum_narration_characters": minimum_characters,
         "minimum_required_narration_characters": int(
-            progress.get("minimum_required_characters") or minimum_characters
+            progress.get("minimum_required_characters")
+            if isinstance(progress, dict) and progress.get("minimum_required_characters") is not None
+            else minimum_characters
         ),
-        "maximum_narration_characters": int(
-            progress.get("maximum_narration_characters") or 60000
-        ) if isinstance(progress, dict) else 60000,
+        "maximum_narration_characters": (
+            progress.get("maximum_narration_characters")
+            if isinstance(progress, dict)
+            else None
+        ),
         "previous_maximum_narration_characters": int(
             progress.get("previous_maximum_narration_characters") or 0
         ) if isinstance(progress, dict) else 0,
@@ -1169,15 +1181,17 @@ def restore_generation_checkpoint(workdir: Path, checkpoint: dict[str, Any]) -> 
         "current_narration_characters": len(narration),
         "minimum_required_characters": int(
             checkpoint.get("minimum_required_narration_characters")
-            or checkpoint.get("minimum_narration_characters")
-            or 13500
+            if checkpoint.get("minimum_required_narration_characters") is not None
+            else checkpoint.get("minimum_narration_characters")
+            if checkpoint.get("minimum_narration_characters") is not None
+            else 5000
         ),
         "target_narration_characters": int(
-            checkpoint.get("minimum_narration_characters") or 13500
+            checkpoint.get("minimum_narration_characters")
+            if checkpoint.get("minimum_narration_characters") is not None
+            else 5000
         ),
-        "maximum_narration_characters": int(
-            checkpoint.get("maximum_narration_characters") or 60000
-        ),
+        "maximum_narration_characters": checkpoint.get("maximum_narration_characters"),
         "sections": sections,
         "conclusion_completed": bool(checkpoint.get("conclusion_completed")),
     }
