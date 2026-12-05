@@ -488,7 +488,7 @@ def generate_metadata(client, prompt, publication_terms=None):
             disable_provider_for_run("zai")
             last_provider_error = exc
             print(
-                f"Z.AI metadata unavailable ({metadata_error_summary(exc)})." ,
+                f"Z.AI metadata unavailable ({metadata_error_summary(exc)}).",
                 file=sys.stderr,
                 flush=True,
             )
