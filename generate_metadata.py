@@ -61,6 +61,14 @@ class MetadataContentRejectedError(RuntimeError):
     """A structurally valid metadata response that violates Podcasti content policy."""
 
 
+def metadata_error_summary(exc, limit=400):
+    """Return a bounded provider/validation error without exposing request headers."""
+    detail = " ".join(str(exc).split())
+    if len(detail) > limit:
+        detail = detail[: limit - 3] + "..."
+    return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+
+
 from podcast_description import ensure_podcast_name_reference
 
 
@@ -90,9 +98,11 @@ def validate_metadata_candidate(metadata, publication_terms=None):
         ("tags", " ".join(tag for tag in tags if isinstance(tag, str))),
     )
     for field_name, field_value in fields:
-        if find_publication_mentions(field_value, publication_terms):
+        matches = find_publication_mentions(field_value, publication_terms)
+        if matches:
             raise MetadataContentRejectedError(
-                f"Generated metadata {field_name} contains an external publication or source-feed name."
+                f"Generated metadata {field_name} contains an external publication or "
+                f"source-feed name; matched term(s): {', '.join(matches)}."
             )
     return metadata
 
@@ -154,8 +164,8 @@ def generate_validated_metadata_with_repair(
             if attempt >= MAX_METADATA_CONTENT_REPAIR_ATTEMPTS:
                 raise
             print(
-                f"{provider_name} metadata failed validation; retrying the same provider "
-                "with a focused correction prompt.",
+                f"{provider_name} metadata failed validation ({metadata_error_summary(exc)}); "
+                "retrying the same provider with a focused correction prompt.",
                 file=sys.stderr,
                 flush=True,
             )
@@ -307,7 +317,8 @@ def generate_metadata(client, prompt, publication_terms=None):
                     content_repair_attempts += 1
                     current_prompt = metadata_correction_prompt(prompt, exc, "Groq")
                     print(
-                        "Groq metadata failed content validation; retrying with a focused correction prompt.",
+                        f"Groq metadata failed content validation ({metadata_error_summary(exc)}); "
+                        "retrying with a focused correction prompt.",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -324,7 +335,7 @@ def generate_metadata(client, prompt, publication_terms=None):
                 if is_provider_quota_error(exc):
                     disable_provider_for_run("groq")
                     print(
-                        f"Groq metadata rate/quota limit detected ({type(exc).__name__}); "
+                        f"Groq metadata rate/quota limit detected ({metadata_error_summary(exc)}); "
                         "skipping remaining Groq retries and switching to Gemini.",
                         file=sys.stderr,
                         flush=True,
@@ -344,7 +355,7 @@ def generate_metadata(client, prompt, publication_terms=None):
                 if not retryable or attempt >= MAX_ATTEMPTS:
                     disable_provider_for_run("groq")
                     print(
-                        f"Groq metadata unavailable ({type(exc).__name__}); "
+                        f"Groq metadata unavailable ({metadata_error_summary(exc)}); "
                         "moving to the next configured AI provider.",
                         file=sys.stderr,
                         flush=True,
@@ -390,7 +401,7 @@ def generate_metadata(client, prompt, publication_terms=None):
                 last_provider_error = exc
                 print(
                     f"Gemini key slot {key_number} could not produce acceptable metadata "
-                    f"({type(exc).__name__}); trying the next saved Gemini key.",
+                    f"({metadata_error_summary(exc)}); trying the next saved Gemini key.",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -424,7 +435,7 @@ def generate_metadata(client, prompt, publication_terms=None):
             disable_provider_for_run("openrouter")
             last_provider_error = exc
             print(
-                f"OpenRouter metadata unavailable ({type(exc).__name__}); "
+                f"OpenRouter metadata unavailable ({metadata_error_summary(exc)}); "
                 "moving to Cloudflare Workers AI if configured.",
                 file=sys.stderr,
                 flush=True,
@@ -451,7 +462,7 @@ def generate_metadata(client, prompt, publication_terms=None):
             disable_provider_for_run("cloudflare_ai")
             last_provider_error = exc
             print(
-                f"Cloudflare Workers AI metadata unavailable ({type(exc).__name__}); "
+                f"Cloudflare Workers AI metadata unavailable ({metadata_error_summary(exc)}); "
                 "moving to Z.AI if configured.",
                 file=sys.stderr,
                 flush=True,
@@ -477,7 +488,7 @@ def generate_metadata(client, prompt, publication_terms=None):
             disable_provider_for_run("zai")
             last_provider_error = exc
             print(
-                f"Z.AI metadata unavailable ({type(exc).__name__}).",
+                f"Z.AI metadata unavailable ({metadata_error_summary(exc)})." ,
                 file=sys.stderr,
                 flush=True,
             )
@@ -505,7 +516,7 @@ def generate_metadata(client, prompt, publication_terms=None):
             disable_provider_for_run("nvidia_nim")
             last_provider_error = exc
             print(
-                f"NVIDIA NIM metadata unavailable ({type(exc).__name__}); moving to local models.",
+                f"NVIDIA NIM metadata unavailable ({metadata_error_summary(exc)}); moving to local models.",
                 file=sys.stderr,
                 flush=True,
             )
@@ -536,14 +547,20 @@ def generate_metadata(client, prompt, publication_terms=None):
             disable_provider_for_run(local_provider)
             last_provider_error = exc
             print(
-                f"{label} metadata unavailable ({type(exc).__name__}); trying the next local model.",
+                f"{label} metadata unavailable ({metadata_error_summary(exc)}); trying the next local model.",
                 file=sys.stderr,
                 flush=True,
             )
 
+    last_error_detail = (
+        f" Last provider error: {metadata_error_summary(last_provider_error)}."
+        if last_provider_error is not None
+        else ""
+    )
     raise RuntimeError(
         "All configured AI providers failed to generate podcast metadata. "
         "Check provider quotas, API keys, and connection status."
+        + last_error_detail
     ) from last_provider_error
 
 
