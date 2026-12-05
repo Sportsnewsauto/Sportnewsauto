@@ -24,6 +24,12 @@ GENERIC_HOST_LABELS = {
     "m", "mobile", "amp", "blog", "blogs",
 }
 
+# These abbreviations are also ordinary names for sports/leagues. They should
+# not be blacklisted as standalone words merely because a configured feed is
+# named "ESPN - MLB" or uses a league's official domain. The full publisher
+# label and exact domain are still retained as prohibited terms.
+AMBIGUOUS_SPORTS_ACRONYMS = frozenset({"mlb", "nba", "nfl", "nhl"})
+
 
 def _clean_label(value: object) -> str:
     if not isinstance(value, str):
@@ -54,8 +60,12 @@ def _add_name_terms(terms: set[str], value: object) -> None:
     # Preserve unambiguous initials/acronyms from feed labels such as "BBC
     # Sport" or "NPR News", without blocking ordinary short words.
     for token in re.findall(r"(?<!\w)[A-Z][A-Z0-9&+.-]{1,}(?!\w)", label):
-        if token.casefold() not in GENERIC_FEED_LABELS:
-            terms.add(token)
+        normalized_token = token.casefold()
+        if (
+            normalized_token not in GENERIC_FEED_LABELS
+            and normalized_token not in AMBIGUOUS_SPORTS_ACRONYMS
+        ):
+            terms.add(normalized_token)
 
 
 def _host_terms(terms: set[str], value: object) -> None:
@@ -84,7 +94,11 @@ def _host_terms(terms: set[str], value: object) -> None:
     terms.add(registrable)
 
     brand = domain_parts[0]
-    if len(brand) >= 3 and brand not in GENERIC_FEED_LABELS:
+    if (
+        len(brand) >= 3
+        and brand not in GENERIC_FEED_LABELS
+        and brand not in AMBIGUOUS_SPORTS_ACRONYMS
+    ):
         terms.add(brand)
 
 
