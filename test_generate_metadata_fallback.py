@@ -12,6 +12,7 @@ from generate_metadata import (
     TITLE_STYLE_GUIDANCE,
     generate_metadata,
     generate_validated_metadata_with_repair,
+    validate_metadata_candidate,
 )
 
 
@@ -141,6 +142,25 @@ class MetadataFallbackTests(unittest.TestCase):
         self.assertEqual(result, valid)
         self.assertEqual(len(prompts), 2)
         self.assertIn("METADATA CORRECTION REQUIRED", prompts[1])
+
+    def test_publication_rejection_reports_exact_metadata_field_and_matched_term(self):
+        cases = [
+            ("title", metadata(title="News from The Daily Outlet")),
+            ("description", metadata()),
+            ("tags", metadata()),
+        ]
+        cases[1][1]["description"] = "On Podcasti, The Daily Outlet covered this topic."
+        cases[2][1]["tags"] = ["analysis", "The Daily Outlet"]
+
+        for expected_field, candidate in cases:
+            with self.subTest(field=expected_field):
+                with self.assertRaises(MetadataContentRejectedError) as raised:
+                    validate_metadata_candidate(
+                        candidate,
+                        publication_terms=["The Daily Outlet"],
+                    )
+                self.assertIn(expected_field, str(raised.exception))
+                self.assertIn("The Daily Outlet", str(raised.exception))
 
     def test_invalid_metadata_shape_is_rejected_for_repair(self):
         with self.assertRaises(MetadataContentRejectedError):
