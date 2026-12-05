@@ -52,6 +52,33 @@ class PublicationPolicyTests(unittest.TestCase):
         self.assertEqual(find_publication_mentions("A bright beacon is visible daily.", terms), [])
         self.assertEqual(find_publication_mentions("The Daily Beacon covered it.", terms), ["The Daily Beacon"])
 
+    def test_sports_league_acronyms_are_not_false_positive_publisher_terms(self):
+        config = {
+            "rss_feeds": [
+                {
+                    "name": "ESPN - MLB",
+                    "url": "https://www.espn.com/espn/rss/mlb/news",
+                },
+                {
+                    "name": "MLB - Official News",
+                    "url": "https://www.mlb.com/feeds/news/rss.xml",
+                },
+            ]
+        }
+
+        terms = load_publication_terms(config=config)
+
+        # Keep actual publisher identifiers and the exact MLB domain blocked.
+        self.assertIn("espn", terms)
+        self.assertIn("espn.com", terms)
+        self.assertIn("mlb.com", terms)
+
+        # But do not reject ordinary mentions of the league abbreviation.
+        self.assertNotIn("mlb", terms)
+        self.assertEqual(find_publication_mentions("The MLB season is underway.", terms), [])
+        self.assertEqual(find_publication_mentions("ESPN previewed the game.", terms), ["ESPN"])
+        self.assertEqual(find_publication_mentions("More details at mlb.com.", terms), ["mlb.com"])
+
     def test_ignores_generic_feed_labels(self):
         terms = load_publication_terms(config=self.config)
         self.assertNotIn("sports", terms)
