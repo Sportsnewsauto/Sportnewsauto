@@ -48,7 +48,7 @@ function providerInfoLabel(provider: Provider): string {
   return "NVIDIA NIM";
 }
 
-async function safeProviderErrorDetail(response: Response): Promise<string> {
+async function safeProviderErrorDetail(response: Response, secrets: string[] = []): Promise<string> {
   let raw = "";
   try {
     raw = await response.text();
@@ -73,6 +73,10 @@ async function safeProviderErrorDetail(response: Response): Promise<string> {
     else detail = JSON.stringify(payload);
   } catch {
     // Keep a short plain-text provider response when it is not JSON.
+  }
+
+  for (const secret of secrets) {
+    if (secret.length >= 8) detail = detail.replaceAll(secret, "[redacted key]");
   }
 
   return detail
@@ -561,14 +565,14 @@ export async function POST(request: NextRequest) {
     if (statusError) return NextResponse.json({ error: "Provider replied, but the connection status could not be updated." }, { status: 503 });
 
     if (input.provider === "gemini" && validGeminiKeys === 0) {
-      const detail = await safeProviderErrorDetail(providerResponse);
+      const detail = await safeProviderErrorDetail(providerResponse, geminiKeys);
       const suffix = detail ? ` Provider detail: ${detail}` : "";
       return NextResponse.json({
         error: `${providerInfoLabel(input.provider)} could not verify any saved keys (HTTP ${providerResponse.status}). Check that you saved a standard Gemini API key.${suffix}`,
       }, { status: 422 });
     }
     if (input.provider !== "gemini" && !providerResponse.ok) {
-      const detail = await safeProviderErrorDetail(providerResponse);
+      const detail = await safeProviderErrorDetail(providerResponse, [secret]);
       let guidance = "Check the provider response and try verification again.";
       if (authRejected) {
         guidance = "The provider rejected the API key. Check that it belongs to this provider and has not been revoked.";
