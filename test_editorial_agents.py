@@ -127,7 +127,6 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
                 patch.object(editorial_agents, "OUTPUT_DIR", root),
                 patch.object(editorial_agents, "_agent_enabled", return_value=True),
                 patch.object(editorial_agents, "load_publication_terms", return_value=[]),
-                patch.object(editorial_agents, "_validate_metadata", return_value=["Needs one more review"]),
                 patch.object(
                     editorial_agents,
                     "_call_reviewer",
@@ -142,13 +141,115 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
                 ),
                 patch.dict(os.environ, {"PODCAST_NAME": "Sports News Podcast"}, clear=False),
             ):
-                with self.assertRaisesRegex(RuntimeError, "Cloudflare unavailable"):
-                    editorial_agents.run_metadata_editor()
+                editorial_agents.run_metadata_editor()
 
             saved = json.loads(metadata_path.read_text(encoding="utf-8"))
+            report = json.loads((root / "metadata_editor_report.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["title"], revised["title"])
             self.assertIn("improved description", saved["description"])
+            self.assertEqual(report["approval_method"], "deterministic_validation")
+            self.assertEqual(report["review_rounds"], 2)
 
+
+    def test_metadata_editor_accepts_valid_package_after_two_unapproved_rounds(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            story_path = root / "selected_story.json"
+            metadata_path = root / "youtube_metadata.json"
+            narration_path = root / "narration.txt"
+            candidate = {
+                "title": "A source-grounded episode title",
+                "description": "contains AI\n\nOn Sports News Podcast, this episode explains the subject.",
+                "tags": [f"relevant topic tag {number}" for number in range(1, 13)],
+            }
+            story_path.write_text(json.dumps({
+                "title": "A supplied topic",
+                "summary": "A supplied, source-grounded summary.",
+            }), encoding="utf-8")
+            metadata_path.write_text(json.dumps(candidate), encoding="utf-8")
+            narration_path.write_text("The episode discusses the supplied topic and its wider context.", encoding="utf-8")
+
+            response = json.dumps({
+                "decision": "revision_required",
+                "issues": ["The reviewer requests a stylistic preference."],
+                "metadata": candidate,
+            })
+            with (
+                patch.object(editorial_agents, "STORY_FILE", story_path),
+                patch.object(editorial_agents, "METADATA_FILE", metadata_path),
+                patch.object(editorial_agents, "NARRATION_FILE", narration_path),
+                patch.object(editorial_agents, "METADATA_TEXT_FILE", root / "youtube_metadata.txt"),
+                patch.object(editorial_agents, "OUTPUT_DIR", root),
+                patch.object(editorial_agents, "_agent_enabled", return_value=True),
+                patch.object(editorial_agents, "load_publication_terms", return_value=[]),
+                patch.object(editorial_agents, "_call_reviewer", return_value=response) as reviewer,
+                patch.dict(os.environ, {"PODCAST_NAME": "Sports News Podcast"}, clear=False),
+            ):
+                editorial_agents.run_metadata_editor()
+
+            saved = json.loads(metadata_path.read_text(encoding="utf-8"))
+            report = json.loads((root / "metadata_editor_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(reviewer.call_count, editorial_agents.MAX_METADATA_REVIEW_ROUNDS)
+            self.assertEqual(saved["title"], candidate["title"])
+            self.assertEqual(report["approval_method"], "deterministic_validation")
+            self.assertEqual(report["review_rounds"], editorial_agents.MAX_METADATA_REVIEW_ROUNDS)
+            self.assertEqual(report["deterministic_validation"], "passed")
+
+    def test_metadata_editor_builds_valid_fallback_if_original_metadata_is_invalid(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            story_path = root / "selected_story.json"
+            metadata_path = root / "youtube_metadata.json"
+            narration_path = root / "narration.txt"
+            story_path.write_text(json.dumps({
+                "title": "Local history of early printing",
+                "summary": "The selected item covers the development of printing and its effect on public information.",
+            }), encoding="utf-8")
+            metadata_path.write_text(json.dumps({
+                "title": "",
+                "description": "",
+                "tags": [],
+            }), encoding="utf-8")
+            narration_path.write_text(
+                "The history of printing changed how information was shared. "
+                "Printed materials helped ideas travel between communities. "
+                "The episode considers the technology and its social consequences.",
+                encoding="utf-8",
+            )
+
+            with (
+                patch.object(editorial_agents, "STORY_FILE", story_path),
+                patch.object(editorial_agents, "METADATA_FILE", metadata_path),
+                patch.object(editorial_agents, "NARRATION_FILE", narration_path),
+                patch.object(editorial_agents, "METADATA_TEXT_FILE", root / "youtube_metadata.txt"),
+                patch.object(editorial_agents, "OUTPUT_DIR", root),
+                patch.object(editorial_agents, "_agent_enabled", return_value=True),
+                patch.object(editorial_agents, "load_publication_terms", return_value=[]),
+                patch.object(editorial_agents, "_call_reviewer", side_effect=RuntimeError("Reviewer unavailable")),
+                patch.dict(os.environ, {
+                    "PODCAST_NAME": "General Podcast",
+                    "PODCAST_CATEGORY": "Education",
+                }, clear=False),
+            ):
+                editorial_agents.run_metadata_editor()
+
+            saved = json.loads(metadata_path.read_text(encoding="utf-8"))
+            report = json.loads((root / "metadata_editor_report.json").read_text(encoding="utf-8"))
+            self.assertTrue(saved["title"])
+            self.assertLessEqual(len(saved["title"]), 100)
+            self.assertTrue(saved["description"].startswith("contains AI\n\nOn General Podcast,"))
+            self.assertIn("history of printing", saved["description"].casefold())
+            self.assertGreaterEqual(len(saved["tags"]), 12)
+            self.assertLessEqual(len(saved["tags"]), 20)
+            self.assertEqual(report["approval_method"], "deterministic_fallback")
+            with patch.dict(os.environ, {"PODCAST_NAME": "General Podcast"}, clear=False):
+                self.assertEqual(editorial_agents._validate_metadata(saved, []), [])
 
     def test_reviewer_keeps_gemini_when_cloudflare_is_not_configured(self):
         with patch.dict(os.environ, {
