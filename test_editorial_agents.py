@@ -244,6 +244,7 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             self.assertTrue(saved["title"])
             self.assertLessEqual(len(saved["title"]), 100)
             self.assertTrue(saved["description"].startswith("contains AI\n\nOn General Podcast,"))
+            self.assertIn("history of printing", saved["description"].casefold())
             self.assertGreaterEqual(len(saved["tags"]), 12)
             self.assertLessEqual(len(saved["tags"]), 20)
             self.assertEqual(report["approval_method"], "deterministic_fallback")
