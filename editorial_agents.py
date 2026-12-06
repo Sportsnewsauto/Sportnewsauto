@@ -633,6 +633,8 @@ def _validate_metadata(metadata: dict[str, Any], terms: list[str]) -> list[str]:
     tags = metadata.get("tags")
     if not isinstance(tags, list) or not 12 <= len(tags) <= 20:
         problems.append("provide between 12 and 20 distinct relevant tags")
+    elif len({str(tag).strip().casefold() for tag in tags if isinstance(tag, str) and tag.strip()}) != len(tags):
+        problems.append("metadata tags must be distinct")
     description = str(metadata.get("description") or "")
     podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
     if not description.startswith(AI_DISCLOSURE + "\n\nOn " + podcast_name + ","):
@@ -644,7 +646,193 @@ def _validate_metadata(metadata: dict[str, Any], terms: list[str]) -> list[str]:
     ])
     if find_publication_mentions(combined, terms):
         problems.append("metadata contains an external publication or source-feed name")
-    return problems
+    return list(dict.fromkeys(problems))
+
+
+def _metadata_text_without_sources(value: object, terms: list[str]) -> str:
+    text = _mask_publication_names(value, terms)
+    text = re.sub(r"\[external source name removed\]", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip(" \t\r\n-–—|:;,")
+    return text
+
+
+def _build_deterministic_metadata_fallback(
+    metadata: dict[str, Any],
+    story: dict[str, Any],
+    narration: str,
+    terms: list[str],
+) -> dict[str, Any]:
+    """Build a complete, policy-checked package when the AI editor cannot converge."""
+    podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
+    category = _metadata_text_without_sources(os.getenv("PODCAST_CATEGORY", "General"), terms) or "General"
+    current = _normalize_metadata({}, metadata if isinstance(metadata, dict) else {})
+
+    title = ""
+    for candidate in (current.get("title"), story.get("title")):
+        cleaned = _metadata_text_without_sources(candidate, terms)
+        if cleaned:
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+            if len(cleaned) > 100:
+                cleaned = cleaned[:100].rsplit(" ", 1)[0].rstrip(" ,:;–—-")
+            if cleaned and not find_publication_mentions(cleaned, terms):
+                title = cleaned
+                break
+    if not title:
+        title = f"{category} Episode: Key Insights and Context"
+        title = title[:100].rstrip()
+
+    description = str(current.get("description") or "")
+    description = re.sub(
+        r"^\s*contains\s+ai[^\r\n]*(?:\r?\n|$)", "", description,
+        count=1, flags=re.IGNORECASE,
+    ).strip()
+    description = _metadata_text_without_sources(description, terms)
+
+    if not description or find_publication_mentions(description, terms):
+        narration_text = _metadata_text_without_sources(narration[:12000], terms)
+        sentences = [
+            sentence.strip()
+            for sentence in re.split(r"(?<=[.!?])\s+", narration_text)
+            if sentence.strip()
+        ]
+        description = " ".join(sentences[:3]).strip()
+
+    if not description or find_publication_mentions(description, terms):
+        topic = _metadata_text_without_sources(story.get("title"), terms) or title
+        description = (
+            f"This episode explores {topic} using the information available in the selected "
+            "story and narration, with attention to the central themes and details that remain unknown."
+        )
+
+    description = ensure_podcast_name_reference(description, podcast_name)
+    description = AI_DISCLOSURE + "\n\n" + description
+
+    tags: list[str] = []
+    seen: set[str] = set()
+
+    def add_tag(value: object) -> None:
+        if not isinstance(value, str):
+            return
+        tag = _metadata_text_without_sources(value, terms)
+        tag = re.sub(r"\s+", " ", tag).strip(" \t\r\n-–—|:;,")
+        if not tag or len(tag) > 60 or find_publication_mentions(tag, terms):
+            return
+        key = tag.casefold()
+        if key in seen:
+            return
+        seen.add(key)
+        tags.append(tag)
+
+    raw_tags = current.get("tags")
+    if isinstance(raw_tags, list):
+        for tag in raw_tags:
+            add_tag(tag)
+
+    source_text = _metadata_text_without_sources(
+        " ".join([
+            title,
+            str(story.get("summary") or ""),
+            str(story.get("editorial_research_brief") or ""),
+            narration[:12000],
+        ]),
+        terms,
+    ).casefold()
+    stopwords = {
+        "about", "after", "again", "also", "among", "and", "are", "because", "been",
+        "before", "being", "between", "both", "but", "can", "could", "did", "does",
+        "each", "for", "from", "had", "has", "have", "her", "here", "him", "his",
+        "how", "into", "its", "just", "more", "most", "not", "now", "our", "out",
+        "over", "own", "same", "she", "should", "some", "such", "than", "that",
+        "the", "their", "them", "then", "there", "these", "they", "this", "those",
+        "through", "under", "very", "was", "were", "what", "when", "where", "which",
+        "while", "who", "why", "will", "with", "would", "you", "your",
+    }
+    tokens = [
+        token for token in re.findall(r"[a-z][a-z'-]{2,}", source_text)
+        if token not in stopwords
+    ]
+    phrase_counts: dict[str, int] = {}
+    for width in (3, 2):
+        for index in range(max(0, len(tokens) - width + 1)):
+            phrase = " ".join(tokens[index:index + width]).strip(" '-")
+            if phrase and len(phrase) <= 60:
+                phrase_counts[phrase] = phrase_counts.get(phrase, 0) + 1
+    for phrase, _count in sorted(
+        phrase_counts.items(),
+        key=lambda item: (-item[1], -len(item[0]), item[0]),
+    ):
+        add_tag(phrase)
+        if len(tags) >= 20:
+            break
+
+    word_counts: dict[str, int] = {}
+    for token in tokens:
+        word_counts[token] = word_counts.get(token, 0) + 1
+    for word, _count in sorted(word_counts.items(), key=lambda item: (-item[1], item[0])):
+        add_tag(word)
+        if len(tags) >= 20:
+            break
+
+    for tag in (
+        f"{category} podcast",
+        "podcast episode",
+        "episode analysis",
+        "in-depth discussion",
+        "topic insights",
+        "story context",
+        "key themes",
+        "background context",
+        "public interest",
+        "editorial analysis",
+        "listener perspective",
+        "subject overview",
+        "narrative analysis",
+        "current developments",
+    ):
+        add_tag(tag)
+        if len(tags) >= 20:
+            break
+
+    result = _normalize_metadata({
+        "title": title,
+        "description": description,
+        "tags": tags[:20],
+    }, {})
+    return result
+
+
+def _finalize_metadata_package(
+    metadata: dict[str, Any],
+    terms: list[str],
+    *,
+    review_rounds: int,
+    approval_method: str,
+    review_warnings: list[str] | None = None,
+) -> None:
+    problems = _validate_metadata(metadata, terms)
+    if problems:
+        raise RuntimeError(
+            "Podcasti could not create a policy-compliant metadata package: "
+            + "; ".join(problems)
+        )
+
+    _write_json(METADATA_FILE, metadata)
+    METADATA_TEXT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    METADATA_TEXT_FILE.write_text(
+        "YOUTUBE TITLE\n" + metadata["title"]
+        + "\n\nYOUTUBE DESCRIPTION\n" + metadata["description"]
+        + "\n\nYOUTUBE TAGS\n" + ", ".join(metadata["tags"]) + "\n",
+        encoding="utf-8",
+    )
+    _write_json(OUTPUT_DIR / "metadata_editor_report.json", {
+        "agent": "metadata_editor",
+        "status": "approved",
+        "approval_method": approval_method,
+        "deterministic_validation": "passed",
+        "review_rounds": review_rounds,
+        "review_warnings": (review_warnings or [])[:20],
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
 
 
 def run_metadata_editor() -> None:
@@ -660,7 +848,20 @@ def run_metadata_editor() -> None:
     feedback: list[str] = []
     podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
 
+    # Establish a deterministic baseline before asking an AI reviewer. The
+    # editor may improve this package, but it cannot erase the last package
+    # that already passed Podcasti's mechanical/policy checks.
+    metadata = _normalize_metadata({}, metadata)
+    last_valid_metadata: dict[str, Any] | None = None
+    baseline_problems = _validate_metadata(metadata, terms)
+    if not baseline_problems:
+        last_valid_metadata = dict(metadata)
+        _write_json(METADATA_FILE, last_valid_metadata)
+
+    completed_rounds = 0
+    review_failure = ""
     for attempt in range(1, MAX_REVIEW_ROUNDS + 1):
+        completed_rounds = attempt
         prompt = f"""
 ROLE
 You are Podcasti's Title and Metadata Editor.
@@ -701,45 +902,105 @@ RETURN JSON ONLY
   }}
 }}
 """
-        result = _parse_json_object(_call_reviewer(prompt, attempt))
+        try:
+            result = _parse_json_object(_call_reviewer(prompt, attempt))
+        except Exception as exc:
+            review_failure = f"{type(exc).__name__}: {' '.join(str(exc).split())[:240]}"
+            print(
+                f"Metadata Editor review request failed ({review_failure}); "
+                "using the last deterministically validated metadata package.",
+                flush=True,
+            )
+            break
+
         raw_issues = result.get("issues", [])
-        feedback = [str(item)[:500] for item in raw_issues[:20] if isinstance(item, str)] if isinstance(raw_issues, list) else []
+        feedback = [
+            str(item)[:500] for item in raw_issues[:20]
+            if isinstance(item, str) and item.strip()
+        ] if isinstance(raw_issues, list) else []
         if isinstance(result.get("metadata"), dict):
             metadata = _normalize_metadata(result["metadata"], metadata)
-            # Preserve every usable revision before the next provider call. The
-            # worker copies this file into the durable job payload if a later
-            # review request fails, so a retry resumes from the latest candidate.
+            # Save each candidate for recovery, but only replace the accepted
+            # in-memory fallback after deterministic validation passes.
             _write_json(METADATA_FILE, metadata)
+
         problems = _validate_metadata(metadata, terms)
+        if not problems:
+            last_valid_metadata = dict(metadata)
+
         decision = str(result.get("decision") or "").strip().casefold()
-        if decision in {"approved", "approve", "passed", "pass"} and not feedback and not problems:
-            _write_json(METADATA_FILE, metadata)
-            METADATA_TEXT_FILE.write_text(
-                "YOUTUBE TITLE\n" + metadata["title"]
-                + "\n\nYOUTUBE DESCRIPTION\n" + metadata["description"]
-                + "\n\nYOUTUBE TAGS\n" + ", ".join(metadata["tags"]) + "\n",
-                encoding="utf-8",
+        if decision in {"approved", "approve", "passed", "pass"} and not problems:
+            _finalize_metadata_package(
+                metadata,
+                terms,
+                review_rounds=completed_rounds,
+                approval_method="ai_review",
+                review_warnings=feedback,
             )
-            _write_json(OUTPUT_DIR / "metadata_editor_report.json", {
-                "agent": "metadata_editor",
-                "status": "approved",
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            })
-            print(f"Metadata Editor approved episode packaging after {attempt} review round(s).", flush=True)
+            print(
+                f"Metadata Editor approved a deterministically validated package "
+                f"after {attempt} review round(s).",
+                flush=True,
+            )
             return
-        feedback += problems
+
+        feedback.extend(problems)
         if not isinstance(result.get("metadata"), dict):
             feedback.append("Return a complete corrected metadata object with title, description and tags.")
         print(
-            f"Metadata Editor requested corrections; validating revised metadata "
+            f"Metadata Editor requested editorial improvements; deterministic validation "
+            f"{'passed' if not problems else 'found issues'} "
             f"({attempt}/{MAX_REVIEW_ROUNDS}).",
             flush=True,
         )
 
-    raise RuntimeError(
-        f"Metadata Editor has not approved episode packaging after {MAX_REVIEW_ROUNDS} rounds. The job will be retried."
-    )
+    if last_valid_metadata is not None:
+        warnings = list(feedback)
+        if review_failure:
+            warnings.append(review_failure)
+        if not warnings:
+            warnings.append("The AI editor did not approve within the review limit.")
+        _finalize_metadata_package(
+            last_valid_metadata,
+            terms,
+            review_rounds=completed_rounds,
+            approval_method="deterministic_validation",
+            review_warnings=warnings,
+        )
+        print(
+            "Metadata Editor reached its review limit or became unavailable; "
+            "Podcasti accepted the last metadata package after deterministic validation. "
+            "Episode generation will continue.",
+            flush=True,
+        )
+        return
 
+    # If the original generator supplied malformed metadata and no AI revision
+    # could be accepted, produce a conservative package from the saved metadata,
+    # selected story and existing narration, then run the same hard validators.
+    fallback = _build_deterministic_metadata_fallback(metadata, story, narration, terms)
+    fallback_problems = _validate_metadata(fallback, terms)
+    if fallback_problems:
+        raise RuntimeError(
+            "Podcasti deterministic metadata fallback failed validation: "
+            + "; ".join(fallback_problems)
+        )
+    warnings = list(feedback)
+    if review_failure:
+        warnings.append(review_failure)
+    _finalize_metadata_package(
+        fallback,
+        terms,
+        review_rounds=completed_rounds,
+        approval_method="deterministic_fallback",
+        review_warnings=warnings or ["AI editorial approval was unavailable; deterministic fallback used."],
+    )
+    print(
+        "Metadata Editor could not produce an accepted AI revision; "
+        "Podcasti generated and validated a deterministic metadata package. "
+        "Episode generation will continue.",
+        flush=True,
+    )
 
 def run_final_quality_gate() -> None:
     if not _agent_enabled("final_quality_gate"):
