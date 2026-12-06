@@ -48,6 +48,46 @@ function providerInfoLabel(provider: Provider): string {
   return "NVIDIA NIM";
 }
 
+async function safeProviderErrorDetail(response: Response, secrets: string[] = []): Promise<string> {
+  let raw = "";
+  try {
+    raw = await response.text();
+  } catch {
+    return "";
+  }
+  if (!raw) return "";
+
+  let detail = raw;
+  try {
+    const payload = JSON.parse(raw) as {
+      error?: string | { message?: string; type?: string; code?: string };
+      message?: string;
+      detail?: string;
+      error_description?: string;
+    };
+    if (typeof payload.error === "string") detail = payload.error;
+    else if (payload.error && typeof payload.error.message === "string") detail = payload.error.message;
+    else if (typeof payload.message === "string") detail = payload.message;
+    else if (typeof payload.detail === "string") detail = payload.detail;
+    else if (typeof payload.error_description === "string") detail = payload.error_description;
+    else detail = JSON.stringify(payload);
+  } catch {
+    // Keep a short plain-text provider response when it is not JSON.
+  }
+
+  for (const secret of secrets) {
+    if (secret.length >= 8) detail = detail.replaceAll(secret, "[redacted key]");
+  }
+
+  return detail
+    .replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [redacted]")
+    .replace(/\b(?:nvapi|sk-or-v1)-[A-Za-z0-9_-]+\b/gi, "[redacted key]")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, 240);
+}
+
 export async function GET(request: NextRequest) {
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -469,7 +509,8 @@ export async function POST(request: NextRequest) {
           body: JSON.stringify({
             model: "glm-4.7-flash",
             messages: [{ role: "user", content: "Reply OK." }],
-            max_tokens: 1,
+            temperature: 1,
+            max_tokens: 8,
             stream: false,
           }),
           cache: "no-store",
@@ -487,7 +528,10 @@ export async function POST(request: NextRequest) {
           body: JSON.stringify({
             model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
             messages: [{ role: "user", content: "Reply OK." }],
-            max_tokens: 1,
+            temperature: 1,
+            top_p: 0.95,
+            max_tokens: 16,
+            reasoning_effort: "none",
             stream: false,
           }),
           cache: "no-store",
@@ -508,7 +552,12 @@ export async function POST(request: NextRequest) {
     if (!providerResponse) {
       return NextResponse.json({ error: "The provider did not return a verification response." }, { status: 502 });
     }
-    const nextStatus = (input.provider === "gemini" ? validGeminiKeys > 0 : providerResponse.ok) ? "connected" : "invalid";
+    const authRejected = providerResponse.status === 401 || providerResponse.status === 403;
+    const verificationSucceeded = input.provider === "gemini" ? validGeminiKeys > 0 : providerResponse.ok;
+    // Only authentication failures prove that the saved key was rejected.
+    // Quotas, billing, model availability and request validation leave it saved
+    // but unverified instead of falsely labelling a valid key as invalid.
+    const nextStatus = verificationSucceeded ? "connected" : authRejected ? "invalid" : "saved_unverified";
     const { error: statusError } = await supabase.from("integration_connections").update({
       status: nextStatus,
       updated_at: new Date().toISOString(),
@@ -516,10 +565,29 @@ export async function POST(request: NextRequest) {
     if (statusError) return NextResponse.json({ error: "Provider replied, but the connection status could not be updated." }, { status: 503 });
 
     if (input.provider === "gemini" && validGeminiKeys === 0) {
-      return NextResponse.json({ error: `${providerInfoLabel(input.provider)} rejected all saved keys (HTTP ${providerResponse.status}). Check the keys and save them again.` }, { status: 422 });
+      const detail = await safeProviderErrorDetail(providerResponse, geminiKeys);
+      const suffix = detail ? ` Provider detail: ${detail}` : "";
+      return NextResponse.json({
+        error: `${providerInfoLabel(input.provider)} could not verify any saved keys (HTTP ${providerResponse.status}). Check that you saved a standard Gemini API key.${suffix}`,
+      }, { status: 422 });
     }
     if (input.provider !== "gemini" && !providerResponse.ok) {
-      return NextResponse.json({ error: `${providerInfoLabel(input.provider)} rejected this credential (HTTP ${providerResponse.status}). Check the key and save it again.` }, { status: 422 });
+      const detail = await safeProviderErrorDetail(providerResponse, [secret]);
+      let guidance = "Check the provider response and try verification again.";
+      if (authRejected) {
+        guidance = "The provider rejected the API key. Check that it belongs to this provider and has not been revoked.";
+        if (input.provider === "zai") guidance += " Use a standard Z.AI Model API key, not a GLM Coding Plan key.";
+      } else if (providerResponse.status === 402 || providerResponse.status === 429) {
+        guidance = "The key reached a billing, quota, or rate limit. The key has been kept saved; check the provider account and retry later.";
+      } else if ([400, 404, 422].includes(providerResponse.status)) {
+        guidance = "The provider rejected the verification request or model. This does not by itself prove the API key is invalid.";
+      } else if (providerResponse.status >= 500) {
+        guidance = "The provider is currently failing. The key has been kept saved; retry verification later.";
+      }
+      const suffix = detail ? ` Provider detail: ${detail}` : "";
+      return NextResponse.json({
+        error: `${providerInfoLabel(input.provider)} verification failed (HTTP ${providerResponse.status}). ${guidance}${suffix}`,
+      }, { status: 422 });
     }
     const message = input.provider === "gemini"
       ? `Google Gemini connection verified: ${validGeminiKeys} of ${geminiKeys.length} saved keys are valid.`
