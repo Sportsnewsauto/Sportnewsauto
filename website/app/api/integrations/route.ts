@@ -76,10 +76,10 @@ async function safeProviderErrorDetail(response: Response): Promise<string> {
   }
 
   return detail
-    .replace(/Bearer\\s+[^\\s"',}]+/gi, "Bearer [redacted]")
-    .replace(/\\b(?:nvapi|sk-or-v1)-[A-Za-z0-9_-]+\\b/gi, "[redacted key]")
-    .replace(/[\\r\\n\\t]+/g, " ")
-    .replace(/\\s{2,}/g, " ")
+    .replace(/Bearer\${token}+[^\${token}"',}]+/gi, "Bearer [redacted]")
+    .replace(/\${token}(?:nvapi|sk-or-v1)-[A-Za-z0-9_-]+\${token}/gi, "[redacted key]")
+    .replace(/[\${token}\${token}\${token}]+/g, " ")
+    .replace(/\${token}{2,}/g, " ")
     .trim()
     .slice(0, 240);
 }
