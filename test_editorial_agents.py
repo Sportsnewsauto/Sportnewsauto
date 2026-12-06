@@ -248,7 +248,8 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             self.assertGreaterEqual(len(saved["tags"]), 12)
             self.assertLessEqual(len(saved["tags"]), 20)
             self.assertEqual(report["approval_method"], "deterministic_fallback")
-            self.assertEqual(editorial_agents._validate_metadata(saved, []), [])
+            with patch.dict(os.environ, {"PODCAST_NAME": "General Podcast"}, clear=False):
+                self.assertEqual(editorial_agents._validate_metadata(saved, []), [])
 
     def test_reviewer_keeps_gemini_when_cloudflare_is_not_configured(self):
         with patch.dict(os.environ, {
