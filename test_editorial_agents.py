@@ -151,7 +151,7 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             self.assertEqual(report["review_rounds"], 2)
 
 
-    def test_metadata_editor_accepts_valid_package_after_eight_unapproved_rounds(self):
+    def test_metadata_editor_accepts_valid_package_after_two_unapproved_rounds(self):
         import tempfile
         from pathlib import Path
 
@@ -192,10 +192,10 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
 
             saved = json.loads(metadata_path.read_text(encoding="utf-8"))
             report = json.loads((root / "metadata_editor_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(reviewer.call_count, editorial_agents.MAX_REVIEW_ROUNDS)
+            self.assertEqual(reviewer.call_count, editorial_agents.MAX_METADATA_REVIEW_ROUNDS)
             self.assertEqual(saved["title"], candidate["title"])
             self.assertEqual(report["approval_method"], "deterministic_validation")
-            self.assertEqual(report["review_rounds"], editorial_agents.MAX_REVIEW_ROUNDS)
+            self.assertEqual(report["review_rounds"], editorial_agents.MAX_METADATA_REVIEW_ROUNDS)
             self.assertEqual(report["deterministic_validation"], "passed")
 
     def test_metadata_editor_builds_valid_fallback_if_original_metadata_is_invalid(self):
