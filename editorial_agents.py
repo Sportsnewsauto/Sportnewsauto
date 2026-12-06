@@ -665,7 +665,9 @@ def _build_deterministic_metadata_fallback(
     """Build a complete, policy-checked package when the AI editor cannot converge."""
     podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
     category = _metadata_text_without_sources(os.getenv("PODCAST_CATEGORY", "General"), terms) or "General"
-    current = _normalize_metadata({}, metadata if isinstance(metadata, dict) else {})
+    # Read the raw candidate here: _normalize_metadata would synthesize a
+    # generic description for an empty field and hide the available narration.
+    current = dict(metadata) if isinstance(metadata, dict) else {}
 
     title = ""
     for candidate in (current.get("title"), story.get("title")):
