@@ -34,6 +34,7 @@ METADATA_FILE = OUTPUT_DIR / "youtube_metadata.json"
 METADATA_TEXT_FILE = OUTPUT_DIR / "youtube_metadata.txt"
 THUMBNAIL_FILE = OUTPUT_DIR / "thumbnail.jpg"
 MAX_REVIEW_ROUNDS = 8
+MAX_METADATA_REVIEW_ROUNDS = 2
 MAX_REPLACEMENTS_PER_RESPONSE = 12
 AI_DISCLOSURE = "contains AI"
 
@@ -862,7 +863,7 @@ def run_metadata_editor() -> None:
 
     completed_rounds = 0
     review_failure = ""
-    for attempt in range(1, MAX_REVIEW_ROUNDS + 1):
+    for attempt in range(1, MAX_METADATA_REVIEW_ROUNDS + 1):
         completed_rounds = attempt
         prompt = f"""
 ROLE
