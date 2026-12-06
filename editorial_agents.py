@@ -854,12 +854,19 @@ def run_metadata_editor() -> None:
     # Establish a deterministic baseline before asking an AI reviewer. The
     # editor may improve this package, but it cannot erase the last package
     # that already passed Podcasti's mechanical/policy checks.
-    metadata = _normalize_metadata({}, metadata)
+    raw_metadata = dict(metadata)
+    normalized_baseline = _normalize_metadata({}, raw_metadata)
     last_valid_metadata: dict[str, Any] | None = None
-    baseline_problems = _validate_metadata(metadata, terms)
+    baseline_problems = _validate_metadata(normalized_baseline, terms)
     if not baseline_problems:
-        last_valid_metadata = dict(metadata)
+        metadata = normalized_baseline
+        last_valid_metadata = dict(normalized_baseline)
         _write_json(METADATA_FILE, last_valid_metadata)
+    else:
+        # Preserve the original malformed candidate so deterministic fallback
+        # can use the saved narration instead of a synthetic empty-description
+        # placeholder inserted by _normalize_metadata.
+        metadata = raw_metadata
 
     completed_rounds = 0
     review_failure = ""
