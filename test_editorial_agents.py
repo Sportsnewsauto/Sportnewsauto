@@ -162,7 +162,7 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             narration_path = root / "narration.txt"
             candidate = {
                 "title": "A source-grounded episode title",
-                "description": "contains AI\\n\\nOn Sports News Podcast, this episode explains the subject.",
+                "description": "contains AI\n\nOn Sports News Podcast, this episode explains the subject.",
                 "tags": [f"relevant topic tag {number}" for number in range(1, 13)],
             }
             story_path.write_text(json.dumps({
@@ -243,7 +243,7 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             report = json.loads((root / "metadata_editor_report.json").read_text(encoding="utf-8"))
             self.assertTrue(saved["title"])
             self.assertLessEqual(len(saved["title"]), 100)
-            self.assertTrue(saved["description"].startswith("contains AI\\n\\nOn General Podcast,"))
+            self.assertTrue(saved["description"].startswith("contains AI\n\nOn General Podcast,"))
             self.assertGreaterEqual(len(saved["tags"]), 12)
             self.assertLessEqual(len(saved["tags"]), 20)
             self.assertEqual(report["approval_method"], "deterministic_fallback")
