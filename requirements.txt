@@ -1,6 +1,9 @@
 
 google-genai
-kokoro>=0.9.4
+# Kokoro 0.9.4 / Misaki / curated-transformers still require torch.jit.script.
+# PyTorch 2.16 removed that API, so keep this compatible CPU-worker version pinned.
+torch==2.15.0
+kokoro==0.9.4
 soundfile
 requests>=2.31.0
 Pillow

@@ -69,29 +69,22 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
         ):
             self.assertTrue(editorial_agents._review_provider_is_available())
 
-    def test_reviewer_falls_back_to_gemini_when_alternate_cloudflare_fails(self):
+    def test_even_review_round_keeps_gemini_first_when_cloudflare_is_configured(self):
         with patch.dict(os.environ, {
             "GEMINI_API_KEY": "test-gemini-key",
             "CLOUDFLARE_WORKERS_AI_API_TOKEN": "test-cloudflare-token",
             "CLOUDFLARE_WORKERS_AI_ACCOUNT_ID": "a" * 32,
         }, clear=False), patch.object(
             editorial_agents,
-            "provider_enabled_for_run",
-            return_value=True,
-        ), patch.object(
-            editorial_agents,
             "generate_content_with_retry",
-            side_effect=[
-                RuntimeError("Cloudflare unavailable"),
-                SimpleNamespace(text='{"decision":"revision_required"}'),
-            ],
+            return_value=SimpleNamespace(text='{"decision":"revision_required"}'),
         ) as reviewer:
             result = editorial_agents._call_reviewer("repair prompt", 2)
 
         self.assertEqual(result, '{"decision":"revision_required"}')
-        self.assertEqual(reviewer.call_args_list[0].kwargs["excluded_providers"], {"gemini"})
-        self.assertEqual(reviewer.call_args_list[1].kwargs["excluded_providers"], set())
-        self.assertEqual(reviewer.call_args_list[0].kwargs["provider_role"], "repair")
+        self.assertEqual(reviewer.call_count, 1)
+        self.assertEqual(reviewer.call_args.kwargs["excluded_providers"], set())
+        self.assertEqual(reviewer.call_args.kwargs["provider_role"], "repair")
 
     def test_metadata_editor_persists_candidate_before_later_review_failure(self):
         import tempfile
@@ -264,6 +257,8 @@ class EditorialAgentRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(result, [after])
         self.assertEqual(reviewer.call_count, 2)
+        second_prompt = reviewer.call_args_list[1].args[0]
+        self.assertIn("PREVIOUS REVIEW FINDINGS\n[]", second_prompt)
 
 
 if __name__ == "__main__":

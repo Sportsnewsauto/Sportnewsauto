@@ -84,7 +84,22 @@ jobs:
         if: steps.prerequisites.outputs.enabled == 'true' && steps.pending.outputs.has_work == 'true'
         run: |
           python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==2.15.0"
           python -m pip install --no-cache-dir -r requirements.txt
+
+      - name: Verify Kokoro and PyTorch compatibility
+        if: steps.prerequisites.outputs.enabled == 'true' && steps.pending.outputs.has_work == 'true'
+        run: |
+          python - <<'PY'
+          import torch
+          if torch.__version__.split("+", 1)[0] != "2.15.0":
+              raise SystemExit(f"Expected PyTorch 2.15.0, found {torch.__version__}")
+          if not callable(getattr(torch.jit, "script", None)):
+              raise SystemExit("torch.jit.script is missing; Kokoro audio generation cannot start.")
+          from kokoro import KPipeline
+          from curated_transformers.models.output import PyTorchTransformerOutput
+          print(f"Kokoro runtime compatibility passed with PyTorch {torch.__version__}.")
+          PY
 
       - name: Install optional CPU-only local open-model runtime
         id: local-ai

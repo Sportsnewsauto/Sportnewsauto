@@ -120,45 +120,17 @@ def _review_provider_is_available() -> bool:
 
 
 def _call_reviewer(prompt: str, attempt: int) -> str:
-    # Prefer alternating Gemini and Cloudflare when both are configured, but a
-    # failed alternate must never strand the review when Gemini is still healthy.
-    gemini_keys = parse_gemini_api_keys(
-        os.getenv("GEMINI_API_KEY"),
-        os.getenv("GEMINI_API_KEYS"),
+    # Keep the provider helper's primary repair order. It starts with Gemini,
+    # then tries Cloudflare and the remaining configured providers. Do not
+    # deliberately skip Gemini on alternating rounds: Cloudflare may be
+    # unavailable or out of free-tier capacity for the whole worker run.
+    response = generate_content_with_retry(
+        None,
+        prompt,
+        section_attempt=attempt,
+        excluded_providers=set(),
+        provider_role="repair",
     )
-    gemini_ready = bool(gemini_keys) and provider_enabled_for_run("gemini")
-    cloudflare_ready = bool(
-        os.getenv("CLOUDFLARE_WORKERS_AI_API_TOKEN")
-        and os.getenv("CLOUDFLARE_WORKERS_AI_ACCOUNT_ID")
-        and provider_enabled_for_run("cloudflare_ai")
-    )
-    excluded = {"gemini"} if attempt % 2 == 0 and gemini_ready and cloudflare_ready else set()
-    try:
-        response = generate_content_with_retry(
-            None,
-            prompt,
-            section_attempt=attempt,
-            excluded_providers=excluded,
-            provider_role="repair",
-        )
-    except Exception as exc:
-        # On an even round, Cloudflare is preferred by excluding Gemini. If
-        # Cloudflare is down, retry the same corrective prompt with the normal
-        # Gemini -> Cloudflare chain instead of failing the whole editorial stage.
-        if not excluded or not gemini_ready or not provider_enabled_for_run("gemini"):
-            raise
-        print(
-            f"Alternate repair provider failed ({type(exc).__name__}); retrying this "
-            "review round with Gemini as the fallback.",
-            flush=True,
-        )
-        response = generate_content_with_retry(
-            None,
-            prompt,
-            section_attempt=attempt,
-            excluded_providers=set(),
-            provider_role="repair",
-        )
     value = getattr(response, "text", None)
     if not isinstance(value, str) or not value.strip():
         raise RuntimeError("Editorial reviewer returned an empty response.")
@@ -521,6 +493,11 @@ def _review_script_with_agent(
             str(issue)[:500] for issue in raw_issues[:20] if isinstance(issue, str)
         ] if isinstance(raw_issues, list) else []
         deterministic_issues = validate_narration(current, terms)
+        print(
+            f"{agent_key}: reviewer reported {len(issues)} issue(s); "
+            f"deterministic checks found {len(deterministic_issues)} issue(s).",
+            flush=True,
+        )
         next_sections, applied = _apply_sentence_replacements(
             current_sections, result.get("replacements", [])
         )
@@ -552,7 +529,10 @@ def _review_script_with_agent(
 
         current_sections = next_sections
         changed_total += applied
-        feedback = validate_narration("\n\n".join(current_sections), terms) or issues
+        # The previous reviewer findings refer to the old draft. Recalculate
+        # deterministic issues against the repaired text and let the next
+        # independent review identify any remaining semantic concerns afresh.
+        feedback = validate_narration("\n\n".join(current_sections), terms)
         saved_sections = _save_narration(current_sections, story, progress)
         if isinstance(saved_sections, list):
             current_sections = saved_sections
@@ -688,6 +668,8 @@ RULES
 - Description must start with "contains AI", a blank line, then "On {podcast_name}, ...".
 - Return 12 to 20 distinct, relevant tags.
 - Keep unchanged any field that is already correct.
+- Require revision only for a concrete accuracy, policy, show-identity, or required-field problem. Do not keep revising accurate metadata for subjective style or SEO preferences.
+- If the supplied narration supports the metadata and all listed rules are met, return decision "approved" with an empty issues array.
 - Return a complete corrected metadata object when revision is needed.
 
 RETURN JSON ONLY
@@ -712,6 +694,15 @@ RETURN JSON ONLY
             _write_json(METADATA_FILE, metadata)
         problems = _validate_metadata(metadata, terms)
         decision = str(result.get("decision") or "").strip().casefold()
+        print(
+            f"Metadata Editor round {attempt}: decision={decision or 'missing'}, "
+            f"reviewer issues={len(feedback)}, deterministic issues={len(problems)}.",
+            flush=True,
+        )
+        if feedback:
+            print("Metadata reviewer findings: " + " | ".join(feedback[:5]), flush=True)
+        if problems:
+            print("Metadata validation findings: " + " | ".join(problems[:5]), flush=True)
         if decision in {"approved", "approve", "passed", "pass"} and not feedback and not problems:
             _write_json(METADATA_FILE, metadata)
             METADATA_TEXT_FILE.write_text(

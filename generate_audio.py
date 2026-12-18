@@ -13,6 +13,14 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", str(CPU_THREADS))
 import numpy as np
 import soundfile as sf
 import torch
+
+if not callable(getattr(torch.jit, "script", None)):
+    raise RuntimeError(
+        "Incompatible PyTorch runtime: Kokoro's Misaki/curated-transformers "
+        "dependencies require torch.jit.script. Podcasti pins torch==2.15.0; "
+        f"the worker detected {torch.__version__}."
+    )
+
 from kokoro import KPipeline
 
 
