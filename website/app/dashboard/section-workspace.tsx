@@ -72,6 +72,28 @@ const PODCASTI_VOICES = [
 const ADMIN_ONLY_PODCASTI_VOICES = new Set(["af_heart", "am_michael"]);
 const PUBLISHING_INTERVALS = [2, 4, 6, 8] as const;
 
+const POLITICS_FIRST_EDITORIAL_PRESET = `EDITORIAL FOCUS
+Focus primarily on United States politics and government, while also covering important general U.S. news.
+
+PRIORITY TOPICS
+Prioritize the White House, President and administration, Congress, Senate, House of Representatives, elections, voting, political parties, legislation, public policy, Supreme Court, federal courts, immigration policy, federal budgets, taxes, federal agencies, U.S. foreign policy and major state government decisions.
+
+GENERAL U.S. NEWS
+Also cover significant U.S. developments in the economy, business, public safety, crime and justice, health, education, science, technology, infrastructure, environment, severe weather, disasters and issues affecting American communities.
+
+STRICT EXCLUSIONS
+Do not select, write, summarize, narrate or publish sports news of any kind. Exclude sports scores, fixtures, teams, athletes, leagues, competitions, tournaments, football, soccer, basketball, baseball, hockey, tennis, golf, cricket, rugby, motorsports, betting and sports commentary.
+
+Do not select, write, summarize, narrate or publish entertainment news. Exclude celebrity and influencer news, actors, singers, musicians, movies, television, streaming shows, music releases, award ceremonies, celebrity gossip, red carpets and pop culture.
+
+Apply these exclusions even when a prohibited story appears inside a general-news RSS feed.
+
+STORY SELECTION
+Prefer important political and government developments when suitable, current and supported by evidence. Use significant general U.S. news when no suitable political story is available. Do not invent, pad or force stories to meet a schedule. If no suitable story exists, skip publication.
+
+EDITORIAL STANDARDS
+Remain politically neutral. Do not endorse or attack candidates, officials or parties. Attribute claims, distinguish confirmed facts from allegations and opinion, and do not invent quotations, statistics, sources or context. `;
+
 const sectionInfo: Record<Section, { title: string; intro: string }> = {
   "ai-configuration": { title: "AI Configuration", intro: "Set the minimum number of characters for each episode script." },
   "audio-settings": { title: "Audio Settings", intro: "Choose a Podcasti narration voice for your podcast." },
@@ -126,7 +148,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
       setIsPaid(paidWorkspace && !fullAccessWorkspace);
       setScriptLimit(planLimit);
       if (error) {
-        setError("Workspace settings are not available. Apply all Supabase migrations, including 0007 and 0008, then refresh this page.");
+        setError("Workspace settings are not available. Apply the latest Supabase migrations, including 0032, then refresh this page.");
       } else if (data) {
         const savedVoice = typeof data.tts_voice === "string" ? data.tts_voice : defaultSettings.tts_voice;
         const voiceExists = PODCASTI_VOICES.some(voice => voice.id === savedVoice);
@@ -137,6 +159,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
           ...defaultSettings,
           ...data,
           minimum_narration_characters: planLimit === null ? savedTarget : Math.min(savedTarget, planLimit),
+          editorial_instructions: typeof data.editorial_instructions === "string" ? data.editorial_instructions.slice(0, 4000) : "",
           tts_voice: voiceExists && (fullAccessWorkspace || paidWorkspace || savedVoice === "af_bella") ? savedVoice : defaultSettings.tts_voice,
           publishing_interval_hours: PUBLISHING_INTERVALS.includes(savedInterval as (typeof PUBLISHING_INTERVALS)[number])
             ? savedInterval
@@ -201,6 +224,7 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
         {
           owner_id: user.id,
           minimum_narration_characters: form.minimum_narration_characters,
+          editorial_instructions: form.editorial_instructions.trim().slice(0, 4000),
           updated_at: new Date().toISOString(),
         },
         { onConflict: "owner_id" },
@@ -256,7 +280,22 @@ function ConfigurationForm({ section }: { section: "ai-configuration" | "audio-s
               onChange={e => update("minimum_narration_characters", Number(e.target.value))}
             />
           </label>
-          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts can choose any minimum from 0 to 5,000 characters." : scriptLimit === 9000 ? "Pro and Business accounts can choose any minimum from 0 to 9,000 characters." : "Admin and Lifetime accounts can choose any non-negative minimum; there is no plan-imposed upper limit."} The number you select is the minimum length for the complete episode, not a maximum. The final script may be longer when needed for a complete episode. There is no separate episode-length ceiling or per-section character cap. Each workspace saves its own target. Every account uses the same platform writing instructions and AI models. Connect your own AI keys in API Connections.</p>
+          <p className="microcopy">{scriptLimit === 5000 ? "Free accounts can choose any minimum from 0 to 5,000 characters." : scriptLimit === 9000 ? "Pro and Business accounts can choose any minimum from 0 to 9,000 characters." : "Admin and Lifetime accounts can choose any non-negative minimum; there is no plan-imposed upper limit."} The number you select is the minimum length for the complete episode, not a maximum. The final script may be longer when needed for a complete episode. Each workspace saves its own target. Your editorial instructions below apply only to this workspace; platform-wide factuality and safety requirements still apply. Connect your own AI keys in API Connections.</p>
+          <div className="editorial-instructions-panel">
+            <label htmlFor="editorial-instructions">Personal editorial instructions (this workspace only)</label>
+            <textarea id="editorial-instructions" rows={11} maxLength={4000}
+              value={form.editorial_instructions}
+              onChange={e => update("editorial_instructions", e.target.value)}
+              placeholder="Describe the subjects your podcast should prioritize and any subjects it must avoid."
+            />
+            <div className="editorial-instructions-footer">
+              <p className="microcopy">Up to 4,000 characters. Saved with your workspace; not applied to other accounts.</p>
+              <span className="microcopy">{form.editorial_instructions.length.toLocaleString()} / 4,000</span>
+            </div>
+            <button type="button" className="btn btn-outline btn-small" onClick={() => update("editorial_instructions", POLITICS_FIRST_EDITORIAL_PRESET)}>
+              Use politics-first U.S. news preset
+            </button>
+          </div>
         </>}
         {section === "audio-settings" && <>
           <label>Text-to-speech provider<input value="Podcasti (provided by platform)" readOnly /></label>

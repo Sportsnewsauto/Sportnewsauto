@@ -15,6 +15,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from news_coverage import normalize_region, story_matches_region
 from news_story_policy import promotional_story_reason
+from workspace_editorial_policy import (
+    excluded_feed_reason,
+    excluded_story_reason,
+    is_priority_politics_story,
+    resolve_news_coverage_region,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -139,6 +145,18 @@ def make_story_id(url, guid, title):
     ).hexdigest()
 
 
+def item_categories(item):
+    """Collect topic labels from RSS and Atom category elements."""
+    categories = []
+    for child in list(item):
+        if local_tag(child.tag) not in {"category", "subject"}:
+            continue
+        value = clean_text(child.attrib.get("term") or child.attrib.get("label") or child.text or "")
+        if value and value not in categories:
+            categories.append(value)
+    return categories
+
+
 def item_to_story(item, feed_name):
     title = clean_text(
         direct_field(item, ["title"])
@@ -186,6 +204,7 @@ def item_to_story(item, feed_name):
         "published_at": published.isoformat(),
         "url": url,
         "summary": summary,
+        "categories": item_categories(item),
     }
 
     return story, published
@@ -347,18 +366,44 @@ def main():
     )
 
     feeds = config.get("rss_feeds", [])
+    editorial_instructions = str(config.get("editorial_instructions") or "").strip()[:4000]
 
     if not feeds:
         raise RuntimeError(
             "No RSS feeds are configured in config.json."
         )
 
+    feeds_to_fetch = []
+    for feed in feeds:
+        exclusion = excluded_feed_reason(feed, editorial_instructions)
+        if exclusion:
+            print(
+                f"Skipping workspace-excluded {exclusion}: {feed.get('name', 'RSS feed')}",
+                flush=True,
+            )
+        else:
+            feeds_to_fetch.append(feed)
+
+    if not feeds_to_fetch:
+        raise RuntimeError(
+            "No RSS feeds remain after applying this workspace's editorial exclusions. "
+            "Add at least one permitted news feed."
+        )
+
     max_age_hours = int(
         config.get("max_story_age_hours", 24)
     )
 
-    coverage_region = normalize_region(config.get("news_coverage_region", "global"))
+    coverage_region = resolve_news_coverage_region(
+        normalize_region(config.get("news_coverage_region", "global")),
+        editorial_instructions,
+    )
     print(f"News coverage region: {coverage_region}", flush=True)
+    print(
+        "Workspace editorial instructions: "
+        + ("loaded" if editorial_instructions else "not set; using shared platform defaults."),
+        flush=True,
+    )
 
     skip_previous = config.get(
         "skip_previously_covered_stories",
@@ -383,11 +428,11 @@ def main():
     feed_errors = []
 
     # Fetch feeds concurrently to avoid waiting on every publisher in sequence.
-    max_workers = min(8, max(1, len(feeds)))
+    max_workers = min(8, max(1, len(feeds_to_fetch)))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_feed = {
             executor.submit(fetch_feed, feed): feed
-            for feed in feeds
+            for feed in feeds_to_fetch
         }
 
         for future in as_completed(future_to_feed):
@@ -401,6 +446,13 @@ def main():
                 continue
 
             for story, published in feed_stories:
+                topic_exclusion = excluded_story_reason(story, editorial_instructions)
+                if topic_exclusion:
+                    print(
+                        f"Skipping workspace-excluded {topic_exclusion}: {story.get('title', '')}",
+                        flush=True,
+                    )
+                    continue
                 promotion_reason = promotional_story_reason(story)
                 if promotion_reason:
                     print(
@@ -420,7 +472,8 @@ def main():
                         flush=True,
                     )
                     continue
-                candidates.append((story, published))
+                politics_priority = is_priority_politics_story(story, editorial_instructions)
+                candidates.append((story, published, politics_priority))
 
     if not candidates:
         details = (
@@ -437,9 +490,12 @@ def main():
 
     # Pick the newest eligible article from all configured feeds.
     candidates.sort(
-        key=lambda item: item[1],
+        key=lambda item: (item[2], item[1]),
         reverse=True,
     )
+
+    if editorial_instructions and any(item[2] for item in candidates):
+        print("Politics-first workspace preference applied: a supported political story was available.", flush=True)
 
     selected_story = candidates[0][0]
 

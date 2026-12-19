@@ -74,6 +74,7 @@ SCRIPT_FILES = [
 # Copy these into the isolated workspace without executing them as pipeline steps.
 SUPPORT_FILES = [
     "news_coverage.py",
+    "workspace_editorial_policy.py",
     "editorial_agents.py",
     "local_model_fallback.py",
 ]
@@ -819,9 +820,10 @@ def build_workspace_process_env(
     env = dict(base_env)
     for name in PLATFORM_SECRET_ENV_VARS:
         env.pop(name, None)
-    # Do not allow an Actions-level environment variable to override the
-    # fixed platform writing policy.
+    # Platform-level prompt overrides must not enter a customer run. The
+    # customer-authored instructions are read only from that workspace's row.
     env.pop("AI_WRITING_INSTRUCTIONS", None)
+    env.pop("PODCASTI_EDITORIAL_INSTRUCTIONS", None)
 
     # Keep the fallback order identical for every workspace. Only credentials
     # verified for this workspace are passed into its generation subprocess.
@@ -840,6 +842,7 @@ def build_workspace_process_env(
     nvidia_nim_for_run = nvidia_nim_key if "nvidia_nim" in verified_providers else ""
 
     podcast_name, podcast_category = workspace_podcast_identity(settings)
+    editorial_instructions = str(settings.get("editorial_instructions") or "").strip()[:4000]
 
     env.update({
         "GROQ_API_KEY": groq_for_run,
@@ -860,6 +863,7 @@ def build_workspace_process_env(
         "PODCAST_LANGUAGE": str(settings.get("language") or "en"),
         "PODCAST_COUNTRY": str(settings.get("country") or "KE"),
         "PODCAST_COVERAGE_REGION": str(settings.get("news_coverage_region") or "global"),
+        "PODCASTI_EDITORIAL_INSTRUCTIONS": editorial_instructions,
         "PODCASTI_THUMBNAIL_REVIEWER_ENABLED": (
             "true" if (
                 isinstance(editorial_agent_settings, dict)
@@ -907,6 +911,7 @@ def build_editorial_agent_process_env(base_env: dict[str, str]) -> dict[str, str
         "PODCASTI_LOCAL_AI_ENABLED", "PODCASTI_LOCAL_MODEL_CACHE",
         "PODCAST_NAME", "PODCAST_DESCRIPTION", "PODCAST_CATEGORY",
         "PODCAST_LANGUAGE", "PODCAST_COUNTRY", "PODCAST_COVERAGE_REGION",
+        "PODCASTI_EDITORIAL_INSTRUCTIONS",
         "PODCASTI_EDITORIAL_AGENT_SETTINGS_JSON", "PODCASTI_JOB_SOURCE",
     }
     return {key: value for key, value in base_env.items() if key in allowed}
@@ -1569,6 +1574,7 @@ def run_pipeline(
     config = {
         "rss_feeds": feeds,
         "news_coverage_region": str(settings.get("news_coverage_region") or "global"),
+        "editorial_instructions": str(settings.get("editorial_instructions") or "").strip()[:4000],
         "max_story_age_hours": 24,
         "minimum_narration_characters": minimum_narration_characters,
         "minimum_required_narration_characters": minimum_required_narration_characters,

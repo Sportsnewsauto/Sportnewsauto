@@ -617,6 +617,8 @@ def main():
         episode_context = narration
 
     podcast_name = " ".join(str(os.getenv("PODCAST_NAME", "Podcasti")).split()) or "Podcasti"
+    editorial_instructions = str(os.getenv("PODCASTI_EDITORIAL_INSTRUCTIONS") or "").strip()[:4000]
+    editorial_guidance = editorial_instructions or "No additional workspace-specific editorial preferences have been saved."
 
     prompt = f"""
 You create accurate, engaging podcast episode metadata for ALL podcast
@@ -629,6 +631,11 @@ Podcast description: {os.getenv("PODCAST_DESCRIPTION", "")}
 Category: {os.getenv("PODCAST_CATEGORY", "General")}
 Language: {os.getenv("PODCAST_LANGUAGE", "en")}
 News coverage region, when relevant: {os.getenv("PODCAST_COVERAGE_REGION", "global")}
+
+WORKSPACE-SPECIFIC EDITORIAL INSTRUCTIONS
+{editorial_guidance}
+Apply these preferences only to this workspace's title, description and tags.
+Never invent claims or override platform accuracy and safety requirements.
 
 EPISODE TOPIC
 {story.get("title", "Podcast episode")}
