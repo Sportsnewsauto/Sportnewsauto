@@ -16,6 +16,7 @@ type WorkspaceSettings = {
   spreaker_show_id: string;
   timezone: string;
   minimum_narration_characters: number;
+  editorial_instructions: string;
   tts_provider: "kokoro";
   tts_voice: string;
   publishing_mode: "automatic" | "review";
@@ -32,6 +33,7 @@ const defaultSettings: WorkspaceSettings = {
   spreaker_show_id: "",
   timezone: "Africa/Nairobi",
   minimum_narration_characters: 5000,
+  editorial_instructions: "",
   tts_provider: "kokoro",
   tts_voice: "af_bella",
   publishing_mode: "automatic",
