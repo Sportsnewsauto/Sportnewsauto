@@ -363,6 +363,39 @@ export default function FeedsManager() {
     setBusy(false);
   }
 
+  async function removeAllFeeds() {
+    if (feeds.length === 0 || busy) return;
+    const confirmed = window.confirm(
+      `Remove all ${feeds.length} RSS feeds from this workspace? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error("Please sign in again.");
+      const { error: deleteError } = await supabase
+        .from("news_feeds")
+        .delete()
+        .eq("owner_id", user.id);
+      if (deleteError) throw new Error(deleteError.message || "Could not remove all RSS feeds.");
+
+      const removedCount = feeds.length;
+      setImportCandidates([]);
+      setImportFileName("");
+      setImportMessage("");
+      setImportError("");
+      setNotice(`Removed all ${removedCount} RSS feeds.`);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not remove all RSS feeds.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const atLimit = limit !== null && feeds.length >= limit;
 
   return (
@@ -405,7 +438,16 @@ export default function FeedsManager() {
         </>}
       </div>
       <div className="panel">
-        <h2>Your RSS feeds</h2>
+        <div className="panel-heading-row">
+          <div><h2>Your RSS feeds</h2><p>Manage the feeds used by this workspace.</p></div>
+          {feeds.length > 0 && <button
+            type="button"
+            className="btn btn-outline btn-small"
+            disabled={busy || loading}
+            aria-label={`Remove all ${feeds.length} RSS feeds`}
+            onClick={() => void removeAllFeeds()}
+          >{busy ? "Removing…" : "Remove all"}</button>}
+        </div>
         {loading ? <p>Loading feeds…</p> : feeds.length === 0 ? <p>No RSS feeds added yet.</p> : (
           <div className="feed-list">{feeds.map(feed => <div className="feed-row" key={feed.id}>
             <div className="feed-main"><a href={feed.feed_url} target="_blank" rel="noreferrer">{feed.feed_url}</a></div>
